@@ -125,6 +125,8 @@ final cronSchedulerProvider = Provider<CronSchedulerService>((ref) {
                 sessionId: sessionId,
                 browserContext: browserContext,
               ),
+      // v1.56.0 — side call (cron): conversationKey intentionally stays
+      // null, so the OpenCode Serve transport uses a throwaway session.
       resolveConfig: () {
         final AppSettings settings = ref.read(settingsProvider);
         return LlmConfig(
@@ -164,6 +166,10 @@ final documentsDirProvider = Provider<DocumentsDirResolver>(
 /// providers, so every consumer (chat, composer, polisher, subagents)
 /// transparently speaks OpenCode's session protocol when OpenCode Serve is
 /// active.
+///
+/// v1.56.0 — with OpenCode Serve active, each chat owns ONE persistent
+/// server-side session (chosen via LlmConfig.conversationKey); configs
+/// built without a key (side calls) get a throwaway session instead.
 final llmClientProvider = Provider<LlmClient>((ref) {
   final AppSettings settings = ref.watch(settingsProvider);
   return settings.engine == LlmEngine.opencodeServe
@@ -540,6 +546,8 @@ final toolExecutorProvider = Provider<ToolExecutor>((ref) {
     moduleRuntime: ref.watch(moduleRuntimeProvider),
     subagents: SubagentRunner(
       llm: ref.watch(llmClientProvider),
+      // v1.56.0 — side call (subagent): conversationKey intentionally
+      // null, so the OpenCode Serve transport uses a throwaway session.
       resolveConfig: () {
         final AppSettings settings = ref.read(settingsProvider);
         return LlmConfig(

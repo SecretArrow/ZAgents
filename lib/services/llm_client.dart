@@ -16,6 +16,7 @@ class LlmConfig {
     required this.model,
     this.maxTokens,
     this.engine = LlmEngine.auto,
+    this.conversationKey,
   });
 
   final String baseUrl;
@@ -35,6 +36,16 @@ class LlmConfig {
   /// specific protocol (e.g. gpt-6.1-sol only serves the OpenAI Responses
   /// API, native Anthropic deployments only serve Messages).
   final LlmEngine engine;
+
+  /// v1.56.0 — stable key identifying the CONVERSATION this completion
+  /// belongs to (the chat's sessionId). Only the OpenCode Serve transport
+  /// reads it: a non-null key makes it reuse ONE persistent server-side
+  /// session (official-client parity — the opencode server keeps the
+  /// context, so only the new user message is sent each turn). Null =
+  /// side calls (title composer, polisher, subagents, cron): the
+  /// transport uses a throwaway session for those. Every other engine
+  /// ignores it.
+  final String? conversationKey;
 }
 
 /// A tool call requested by the model (arguments still raw JSON string).

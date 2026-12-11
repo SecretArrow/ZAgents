@@ -5,30 +5,94 @@ import 'package:http/http.dart' as http;
 
 import '../models/models.dart';
 import 'llm_client.dart';
+import 'opencode_session_registry.dart';
 import 'wire_transports.dart';
 
-/// OpenCode Serve transport — v1.55.0.
+/// OpenCode Serve transport — v1.56.0.
 ///
 /// `opencode serve` (https://opencode.ai) boots a local HTTP server — the
 /// v2 API, verified live against OpenCode 2.5.1 — that runs the FULL
-/// OpenCode agent on the machine where it runs: session-scoped runs, its
-/// own tool loop, interrupt support and long-poll completion
-/// notifications. [OpenCodeServeClient] speaks that protocol as an
-/// [LlmClient], so a local OpenCode install becomes another provider
-/// preset: base URL like `http://127.0.0.1:4096` (no `/api` suffix —
-/// this transport appends the real paths itself), the OPENCODE_PASSWORD
-/// as the API key, model `providerID/modelID` (empty = server default).
+/// OpenCode agent on the machine where it runs: persistent sessions with
+/// server-side conversation context, live SSE event streaming, its own
+/// tool loop, interrupt support and long-poll completion notifications.
+/// [OpenCodeServeClient] speaks that protocol as an [LlmClient], so a
+/// local OpenCode install becomes another provider preset: base URL
+/// like `http://127.0.0.1:4096` (no `/api` suffix — this transport
+/// appends the real paths itself), the OPENCODE_PASSWORD as the API key,
+/// model `providerID/modelID` (empty = server default).
 ///
-/// ## Session-per-call
+/// ## Persistent sessions — official-client parity
 ///
-/// The app is stateless exactly like its OpenAI path: every [complete]
-/// call carries the whole history in `messages`. OpenCode Serve is
-/// session-oriented instead — a run lives in a server-side session — so
-/// every call creates a FRESH session, flattens the OpenAI-shaped
-/// message list into ONE prompt text ([flattenOpenCodePrompt]) and posts
-/// it as the user message, then deletes the session once the answer has
-/// been read (best effort, on success/failure/abort alike). No history
-/// is left server-side; two chats can never bleed into each other.
+/// The official opencode app keeps ONE server-side session per
+/// conversation and lets the SERVER own the context: it stores every
+/// turn, auto-generates the session title from the first message and
+/// accounts usage per session. v1.56.0 mirrors exactly that: a
+/// completion whose [LlmConfig.conversationKey] is non-null (the agent
+/// loop passes the chat's session id) reuses ONE persistent server-side
+/// session, remembered in [OpenCodeSessionRegistry] (prefs-backed, per
+/// conversation key), and sends ONLY the new user message each turn —
+/// the last `user` message's text parts as `text` plus its images as
+/// `data:` URI `files` entries. No history flattening, and no session
+/// delete at turn end: the server keeps the context, the title and the
+/// token accounting, exactly like the official app.
+///
+/// Two reconciliations keep a remembered session honest: the stored
+/// provider/model pair is refreshed when the preset's model changed
+/// since the session was created (best-effort
+/// `POST /api/session/{id}/model` before prompting), and a 404 on the
+/// remembered id — the server restarted or its storage was wiped —
+/// self-heals: the binding is forgotten, a FRESH session is created,
+/// saved under the same conversation key and the prompt retried once.
+///
+/// Ephemeral calls (null conversation key — title composer, polishers,
+/// cron side calls) keep the v1.55 flow: a throwaway session titled
+/// ZAgents, the whole history flattened into ONE prompt text
+/// ([flattenOpenCodePrompt]) and the session deleted best-effort at the
+/// end — no server-side residue, no cross-talk between side calls.
+///
+/// ## Live streaming: SSE first, long-poll fallback
+///
+/// After a successful prompt this transport attaches to the event bus
+/// (`GET /api/event?types=…` — repeated `types` query parameters, a
+/// comma list is REJECTED by the endpoint — with Basic auth and
+/// `Accept: text/event-stream`). Frames split on `\n\n`; `:`-prefixed
+/// heartbeat lines (the server sends one every 15s) are skipped. Our
+/// session's `session.text.delta` events stream the answer LIVE into
+/// [complete]'s `onDelta` — the chat UI types along with the agent,
+/// exactly like the official app's transcript — and
+/// `session.execution.succeeded|failed|interrupted` end the wait: the
+/// message list is read once and the final answer extracted with the
+/// v1.55 recipe (last completed assistant after our prompt, text parts
+/// concatenated). `reasoning.delta` events are dropped deliberately (the
+/// chat UI has no reasoning surface yet — see the follower's doc);
+/// usage updates and retry chatter are bookkeeping only.
+///
+/// The stream is a convenience, never a dependency. Whenever it proves
+/// unhealthy — connect error or non-200, the stream ending or erroring
+/// mid-turn, going silent past the 120s idle watchdog (a healthy bus
+/// heartbeats every 15s), or the overall 10-minute turn cap — the turn
+/// hands to the v1.55 long-poll core: bounded `wait` + read rounds. A
+/// turn that streamed live deltas never re-emits its whole text at the
+/// end; a fallback turn emits the finished text as ONE delta, the v1.55
+/// behavior. And if the stream attaches but no `execution.started`
+/// arrives within 3 seconds — the answer completed before the stream
+/// opened; the bus never replays past events — ONE message read settles
+/// the turn immediately.
+///
+/// ## Abort / interrupt
+///
+/// `shouldAbort` is polled at every step boundary and between SSE
+/// events (the stream loop waits in bounded ticks). On abort the stream
+/// is cancelled, the run is interrupted (`POST
+/// /api/session/{id}/interrupt` — the same call the official app's Stop
+/// button makes), the messages are read one last time and whatever
+/// partial assistant text exists travels in [LlmAbortedException]. The
+/// ephemeral session delete still runs from its `finally`; a persistent
+/// session is KEPT for the next turn. The WAIT and the SSE stream are
+/// the long awaits, so the per-call HTTP client is registered with
+/// [registerLiveStream] and [LlmClient.forceCancel] tears either down
+/// exactly like it force-breaks a stalled stream on the other
+/// transports.
 ///
 /// ## Tools: intentionally NOT forwarded
 ///
@@ -36,33 +100,17 @@ import 'wire_transports.dart';
 /// server-side agent runs its own (much richer) tool loop, and feeding
 /// it our client-side tool specs would double up tool execution. The
 /// answer comes back as FINAL TEXT — an [AssistantTurn] with no tool
-/// calls, which the agent loop treats as a plain finished turn. Likewise
-/// [LlmConfig.maxTokens] is not forwarded: the server-side agent manages
-/// its own budgets.
+/// calls, which the agent loop treats as a plain finished turn.
+/// Likewise [LlmConfig.maxTokens] is not forwarded: the server-side
+/// agent manages its own budgets.
 ///
-/// ## Completion: long-poll + read, not SSE
+/// ## Delete-chat cleanup
 ///
-/// v1 of this transport does not attach to the event stream. After the
-/// prompt it long-polls `POST /api/experimental/session/{id}/wait`
-/// (client-side 10-minute timeout — the endpoint itself never times
-/// out) until the agent goes idle, then reads the message list
-/// ascending. The final answer is the LAST assistant message with
-/// `time.completed` set, its `text` content parts concatenated
-/// (reasoning/tool parts skipped). A known server race — a wait called
-/// in the ~5ms window before the run flips to `running` answers 204
-/// immediately — is covered by waiting again, bounded to 3 wait/read
-/// rounds.
-///
-/// ## Abort
-///
-/// `shouldAbort` is checked between every step. On abort the transport
-/// POSTs `/api/session/{id}/interrupt`, re-reads the messages, keeps
-/// whatever partial assistant text exists and throws [LlmAbortedException]
-/// with it — the session delete still runs from the shared `finally`.
-/// The WAIT is the one long await, so it is also force-breakable: the
-/// per-call HTTP client is registered with [registerLiveStream], and
-/// [LlmClient.forceCancel] closes the socket mid-poll exactly like it
-/// tears down a stalled stream on the other transports.
+/// [forgetOpenCodeSession] unbinds a conversation key and DELETEs its
+/// server-side session when the chat is deleted locally (the agent
+/// controller wires it into its deleteChat flow) — the context must not
+/// outlive its chat. Best-effort by contract; a stale server session is
+/// never reused.
 ///
 /// ## Auth & errors
 ///
@@ -79,16 +127,38 @@ import 'wire_transports.dart';
 /// `opencode`, regardless of what the user configured elsewhere.
 const String kOpenCodeUsername = 'opencode';
 
-/// Session title for sessions this client creates. Purely cosmetic on
-/// the server (session list), but it makes ZAgents-created sessions
-/// identifiable when someone inspects `opencode` locally.
+/// Session title for EPHEMERAL sessions this client creates (side
+/// calls). Persistent sessions ship no title at all: the server then
+/// auto-generates one from the first message, exactly like it does for
+/// the official client.
 const String kOpenCodeSessionTitle = 'ZAgents';
 
-/// Bounded wait/read rounds inside one [OpenCodeServeClient.complete]
-/// call. One round is the safety net for the ~5ms flip race (see the
-/// library doc); a run that is healthy never needs round two, and a
-/// run that produced neither an answer nor the run-end idle marker
-/// after three rounds is declared answerless.
+/// The event types one turn subscribes to on the event bus
+/// (`GET /api/event`). The endpoint takes the `types` filter as
+/// REPEATED query parameters — a single comma-joined value is invalid.
+/// `session.text.delta` is the live answer stream, the three
+/// `session.execution.*` outcomes end the run; the rest arrive as
+/// bookkeeping and are interpreted (or deliberately ignored) by the
+/// stream follower.
+const List<String> kOpenCodeEventTypes = <String>[
+  'session.execution.started',
+  'session.execution.succeeded',
+  'session.execution.failed',
+  'session.execution.interrupted',
+  'session.text.started',
+  'session.text.delta',
+  'session.text.ended',
+  'session.reasoning.delta',
+  'session.status',
+  'session.usage.updated',
+];
+
+/// Bounded wait/read rounds inside one fallback completion. One round is
+/// the safety net for the ~5ms flip race (a wait called before the run
+/// flips to `running` answers 204 immediately); a run that is healthy
+/// never needs round two, and a run that produced neither an answer
+/// nor the run-end idle marker after three rounds is declared
+/// answerless.
 const int _maxWaitRounds = 3;
 
 /// Builds the `Authorization: Basic …` header value for [password]. The
@@ -161,7 +231,9 @@ OpenCodeModelRef? tryParseOpenCodeModelRef(String raw) {
 /// Defensive about content: a String passes through, array-shaped
 /// content contributes its `text` parts only (images and other blocks
 /// are skipped), and messages that stringify to nothing are dropped.
-/// Pure function — unit-tested directly.
+/// The EPHEMERAL path sends this flattened text; persistent sessions
+/// do not flatten at all (the server holds the context). Pure
+/// function — unit-tested directly.
 String flattenOpenCodePrompt(List<Map<String, dynamic>> messages) {
   final List<String> systemTexts = <String>[];
   final List<String> turns = <String>[];
@@ -224,23 +296,87 @@ String _stringifyContent(Object? content) {
   return content?.toString() ?? '';
 }
 
+/// v1.56.0 — best-effort cleanup when a chat is deleted: forget the
+/// conversationKey→session binding and DELETE the server-side session so
+/// its context does not outlive the chat. Never throws (caller guards
+/// anyway); network/auth failures are swallowed — a stale server session
+/// is harmless, it is never reused.
+///
+/// The endpoint is the one OpenCode request this file can issue WITHOUT
+/// an [LlmConfig]: [baseUrl]/[password] when given, else the endpoint
+/// recorded by the most recent [OpenCodeServeClient] request (the
+/// registry deliberately stores no server address — a provider switch
+/// after the last turn just makes the DELETE miss, which is swallowed
+/// anyway). [client] is a test seam for the scripted server; production
+/// leaves it null and a fresh throwaway client (20s timeout, closed
+/// afterwards) issues the DELETE.
+Future<void> forgetOpenCodeSession(
+  String conversationKey, {
+  String? baseUrl,
+  String? password,
+  http.Client? client,
+}) async {
+  try {
+    final OpenCodeSessionRegistry registry =
+        await OpenCodeSessionRegistry.create();
+    final OpenCodeSessionEntry? entry = await registry.find(conversationKey);
+    if (entry == null || entry.sessionId.isEmpty) return;
+    final String? base = baseUrl ?? OpenCodeServeClient.lastUsedBaseUrl;
+    final String? pass = password ?? OpenCodeServeClient.lastUsedPassword;
+    if (base != null && base.trim().isNotEmpty) {
+      final http.Client deleter = client ?? http.Client();
+      final bool ownsClient = client == null;
+      try {
+        await deleter
+            .delete(
+              Uri.parse(
+                '${normalizeOpenCodeBase(base)}/api/session'
+                '/${entry.sessionId}',
+              ),
+              headers: <String, String>{
+                'authorization': openCodeBasicAuthHeader(pass ?? ''),
+              },
+            )
+            .timeout(OpenCodeServeClient.requestTimeout);
+      } catch (_) {
+        // Swallowed by contract — the local forget below still runs.
+      } finally {
+        if (ownsClient) {
+          try {
+            deleter.close();
+          } catch (_) {
+            // Never let cleanup mask the forget.
+          }
+        }
+      }
+    }
+    await registry.forget(conversationKey);
+  } catch (_) {
+    // Never throws by contract — deletion must not fail the chat purge.
+  }
+}
+
 /// Client for an `opencode serve` v2 endpoint. See the library doc
 /// comment above for the full design rationale; the flow inside
 /// [complete] is:
 ///
-/// 1. create the session (`POST /api/session`, model ref parsed from
-///    [LlmConfig.model], omitted entirely when unparseable);
-/// 2. post the flattened prompt (`POST /api/session/{id}/prompt`,
-///    body `{'text': …}` — the `parts` array shape is never sent);
-/// 3. wait/read rounds: long-poll the run end
-///    (`POST /api/experimental/session/{id}/wait`), then read
-///    `GET /api/session/{id}/message?order=asc&limit=200` and look for
-///    a NEW completed assistant message;
+/// 1. resolve the session — conversation-keyed turns reuse the
+///    conversation's persistent session from [OpenCodeSessionRegistry]
+///    (creating and saving it on the first turn, reconciling a changed
+///    model best-effort, self-healing a 404 with a fresh session and
+///    one prompt retry); null conversation keys create a throwaway
+///    session;
+/// 2. post the prompt — the LAST user message only for persistent
+///    turns (its text parts as `text` plus `data:` images as `files`
+///    entries; the `parts` array shape is never sent), the whole
+///    flattened history for ephemeral ones;
+/// 3. follow the live event stream for the answer (text deltas stream
+///    into `onDelta`), falling back to the v1.55 long-poll wait/read
+///    rounds whenever the stream proves unhealthy;
 /// 4. extract the final answer (last completed assistant after our
-///    prompt, text parts concatenated) or surface the idle `failed`
-///    error;
-/// 5. delete the session (`DELETE /api/session/{id}`) — always, from
-///    the shared `finally`.
+///    prompt, text parts concatenated) or surface the run failure;
+/// 5. clean up — the ephemeral session is deleted (always, from the
+///    shared `finally`); the persistent session is left ALIVE.
 class OpenCodeServeClient extends LlmClient {
   // `client` must be forwarded to the super constructor AND mirrored into
   // `_injected` below — one parameter, two destinations, so it cannot be
@@ -255,8 +391,8 @@ class OpenCodeServeClient extends LlmClient {
   final http.Client? _injected;
 
   /// Per-request timeout for the short endpoints (session create,
-  /// prompt, message reads, interrupt, delete, info). Tests may shorten
-  /// it to exercise the timeout translation quickly.
+  /// prompt, model reconcile, message reads, interrupt, delete, info).
+  /// Tests may shorten it to exercise the timeout translation quickly.
   static Duration requestTimeout = const Duration(seconds: 20);
 
   /// Timeout for the `/experimental/session/{id}/wait` long poll. The
@@ -264,6 +400,61 @@ class OpenCodeServeClient extends LlmClient {
   /// wait itself — ten minutes covers the slowest tool runs. A stalled
   /// run is force-broken earlier through [LlmClient.forceCancel].
   static Duration waitTimeout = const Duration(minutes: 10);
+
+  /// Test hook — how long the event-bus CONNECT may take before the
+  /// turn falls back to the long-poll path.
+  static Duration sseConnectTimeout = const Duration(seconds: 8);
+
+  /// Test hook — grace after the stream opens before the fast-path
+  /// probe reads the messages once: no `session.execution.started` in
+  /// this window means the run most likely finished BEFORE the stream
+  /// attached (the bus never replays past events).
+  static Duration fastProbeDelay = const Duration(seconds: 3);
+
+  /// Test hook — how long the stream may stay byte-silent mid-turn
+  /// before the idle watchdog declares it dead and the long-poll path
+  /// takes over. The server heartbeats every 15s, so a healthy stream
+  /// never trips this.
+  static Duration streamIdleTimeout = const Duration(minutes: 2);
+
+  /// Test hook — the bounded tick of the stream-follow loop: the wait
+  /// between events doubles as the shouldAbort poll cadence, so a
+  /// silent stream stays abort-checkable without busy-spinning.
+  static Duration abortPollInterval = const Duration(seconds: 2);
+
+  /// Test hook — hard cap from prompt to completion for one turn, SSE
+  /// and long-poll paths alike; exceeding it raises the retryable
+  /// "request timeout." [LlmException].
+  static Duration turnTimeout = const Duration(minutes: 10);
+
+  /// Ambient endpoint memory for [forgetOpenCodeSession] (it is called
+  /// from the delete-chat flow with only a conversation key, and the
+  /// registry intentionally stores no server address): the base URL of
+  /// the most recent [complete]/[probeVersion] request. Stale when the
+  /// provider changed since — harmless, the DELETE then misses and is
+  /// swallowed while the local binding is still forgotten.
+  static String? lastUsedBaseUrl;
+
+  /// Ambient endpoint memory — the password of the most recent
+  /// [complete]/[probeVersion] request. See [lastUsedBaseUrl].
+  static String? lastUsedPassword;
+
+  /// Session registry for persistent turns — created lazily on the
+  /// FIRST persistent call of this client instance (ONE registry per
+  /// client; the di wiring hands the app exactly one client). Null
+  /// while uncreated or when the prefs backend failed — the in-memory
+  /// map below then carries the bindings for the rest of this process
+  /// ("in-memory behavior"), silently.
+  OpenCodeSessionRegistry? _registry;
+
+  /// Whether [_registry] was already attempted (created or failed) —
+  /// the prefs backend is not retried on every turn.
+  bool _registryTried = false;
+
+  /// Fallback binding store when the prefs-backed registry is unusable:
+  /// same shape, this-process lifetime only.
+  final Map<String, OpenCodeSessionEntry> _memorySessions =
+      <String, OpenCodeSessionEntry>{};
 
   /// The HTTP client for one [complete] call: the injected test double
   /// when present, else a dedicated fresh client (closed in [complete]'s
@@ -274,8 +465,8 @@ class OpenCodeServeClient extends LlmClient {
   /// intentionally ignored — the server-side agent runs its own tool
   /// loop, so our tool specs are never forwarded; the answer comes
   /// back as final text (see the class doc). The per-call client is
-  /// registered under [cancelKey] so a stalled WAIT (the one long
-  /// await) is force-breakable like a stalled stream.
+  /// registered under [cancelKey] so a stalled WAIT or a silent SSE
+  /// stream is force-breakable like a stalled stream.
   @override
   Future<AssistantTurn> complete({
     required LlmConfig config,
@@ -289,6 +480,8 @@ class OpenCodeServeClient extends LlmClient {
       throw const LlmAbortedException('');
     }
     final String base = normalizeOpenCodeBase(config.baseUrl);
+    lastUsedBaseUrl = base;
+    lastUsedPassword = config.apiKey;
     final http.Client callClient = _clientForCall();
     final bool ownsClient = _injected == null;
     if (cancelKey != null) LlmClient.registerLiveStream(cancelKey, callClient);
@@ -325,6 +518,8 @@ class OpenCodeServeClient extends LlmClient {
     required String password,
   }) async {
     final String base = normalizeOpenCodeBase(baseUrl);
+    lastUsedBaseUrl = base;
+    lastUsedPassword = password;
     final http.Client client = _injected ?? http.Client();
     final bool ownsClient = _injected == null;
     try {
@@ -353,9 +548,10 @@ class OpenCodeServeClient extends LlmClient {
     }
   }
 
-  /// The full session-per-call turn. The session delete lives in the
-  /// `finally`, so it runs on the success, failure and abort paths
-  /// alike — a session is never left behind.
+  /// Routes the turn by [LlmConfig.conversationKey]: persistent (the
+  /// chat owns a server-side session that survives the turn) vs
+  /// ephemeral (the v1.55 throwaway flow). Both funnel into the shared
+  /// prompt → stream → read core ([_answerTurn]).
   Future<AssistantTurn> _runTurn({
     required http.Client callClient,
     required String base,
@@ -364,6 +560,139 @@ class OpenCodeServeClient extends LlmClient {
     void Function(String delta)? onDelta,
     bool Function()? shouldAbort,
   }) async {
+    final _DeltaTap tap = _DeltaTap(onDelta);
+    final String? key = _persistentKeyOf(config);
+    if (key == null) {
+      return _ephemeralTurn(
+        callClient: callClient,
+        base: base,
+        config: config,
+        messages: messages,
+        tap: tap,
+        shouldAbort: shouldAbort,
+      );
+    }
+    return _persistentTurn(
+      callClient: callClient,
+      base: base,
+      config: config,
+      messages: messages,
+      tap: tap,
+      shouldAbort: shouldAbort,
+    );
+  }
+
+  /// The conversation key when [config] marks a persistent conversation;
+  /// null for ephemeral side calls. A blank key degrades to ephemeral.
+  String? _persistentKeyOf(LlmConfig config) {
+    final String key = config.conversationKey?.trim() ?? '';
+    return key.isEmpty ? null : config.conversationKey;
+  }
+
+  /// The persistent ([LlmConfig.conversationKey]) turn: resolve the
+  /// conversation's server-side session through the registry (create on
+  /// the first turn, model-reconcile on reuse, 404 self-heal), send ONLY
+  /// the new user message, stream the answer — and leave the session
+  /// ALIVE for the next turn (no delete: the server owns the context).
+  Future<AssistantTurn> _persistentTurn({
+    required http.Client callClient,
+    required String base,
+    required LlmConfig config,
+    required List<Map<String, dynamic>> messages,
+    required _DeltaTap tap,
+    required bool Function()? shouldAbort,
+  }) async {
+    final String password = config.apiKey;
+    final OpenCodeModelRef? modelRef = tryParseOpenCodeModelRef(config.model);
+    final String key = config.conversationKey!;
+    final OpenCodeSessionEntry? found = await _findRememberedSession(key);
+    String sessionId;
+    bool reused;
+    if (found != null && found.sessionId.isNotEmpty) {
+      reused = true;
+      sessionId = found.sessionId;
+      await _reconcileSessionModel(
+        callClient,
+        base: base,
+        password: password,
+        key: key,
+        entry: found,
+        modelRef: modelRef,
+      );
+    } else {
+      reused = false;
+      sessionId = await _createSession(
+        callClient,
+        base: base,
+        password: password,
+        modelRef: modelRef,
+        titled: false,
+      );
+      await _rememberSession(key, _entryFor(sessionId, modelRef));
+    }
+    if (_abortRequested(shouldAbort)) {
+      await _abortRun(
+        callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+        promptMessageId: null,
+      );
+    }
+    final Map<String, dynamic> promptBody = _persistentPromptBody(messages);
+    String? promptMessageId;
+    try {
+      promptMessageId = await _promptSession(
+        callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+        body: promptBody,
+      );
+    } on LlmException catch (error) {
+      if (!reused || error.statusCode != 404) rethrow;
+      // 404 on a REUSED session: the server lost it (restart / wipe) —
+      // forget the binding, create a fresh session, retry the prompt
+      // ONCE. Never a general retry: a 404 on a brand-new session is
+      // a genuine server problem and rethrows above.
+      sessionId = await _healMissingSession(
+        callClient,
+        base: base,
+        password: password,
+        key: key,
+        modelRef: modelRef,
+      );
+      promptMessageId = await _promptSession(
+        callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+        body: promptBody,
+      );
+    }
+    return _answerTurn(
+      callClient: callClient,
+      base: base,
+      password: password,
+      sessionId: sessionId,
+      promptMessageId: promptMessageId,
+      tap: tap,
+      shouldAbort: shouldAbort,
+    );
+  }
+
+  /// The ephemeral (null conversation key) turn: throwaway session, the
+  /// whole history flattened into ONE prompt (v1.55 semantics), and the
+  /// session deleted best-effort from the `finally` on every exit —
+  /// success, failure and abort alike.
+  Future<AssistantTurn> _ephemeralTurn({
+    required http.Client callClient,
+    required String base,
+    required LlmConfig config,
+    required List<Map<String, dynamic>> messages,
+    required _DeltaTap tap,
+    required bool Function()? shouldAbort,
+  }) async {
     final String password = config.apiKey;
     final OpenCodeModelRef? modelRef = tryParseOpenCodeModelRef(config.model);
     final String sessionId = await _createSession(
@@ -371,6 +700,7 @@ class OpenCodeServeClient extends LlmClient {
       base: base,
       password: password,
       modelRef: modelRef,
+      titled: true,
     );
     try {
       if (_abortRequested(shouldAbort)) {
@@ -379,32 +709,149 @@ class OpenCodeServeClient extends LlmClient {
           base: base,
           password: password,
           sessionId: sessionId,
+          promptMessageId: null,
         );
       }
-      final String promptText = flattenOpenCodePrompt(messages);
       final String? promptMessageId = await _promptSession(
         callClient,
         base: base,
         password: password,
         sessionId: sessionId,
-        text: promptText,
+        body: <String, dynamic>{'text': flattenOpenCodePrompt(messages)},
       );
+      return _answerTurn(
+        callClient: callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+        promptMessageId: promptMessageId,
+        tap: tap,
+        shouldAbort: shouldAbort,
+      );
+    } finally {
+      await _deleteSessionBestEffort(
+        callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+      );
+    }
+  }
+
+  /// The post-prompt core both paths share: follow the live event
+  /// stream (text deltas streamed into the chat UI, terminal event ends
+  /// the run), fall back to the long-poll rounds when the stream proves
+  /// unhealthy, then read the session and extract the final answer
+  /// with the v1.55 recipe. [tap] applies the v1.56 delta rule — a turn
+  /// that streamed live never re-emits its whole text at the end.
+  Future<AssistantTurn> _answerTurn({
+    required http.Client callClient,
+    required String base,
+    required String password,
+    required String sessionId,
+    required String? promptMessageId,
+    required _DeltaTap tap,
+    required bool Function()? shouldAbort,
+  }) async {
+    if (_abortRequested(shouldAbort)) {
+      await _abortRun(
+        callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+        promptMessageId: promptMessageId,
+      );
+    }
+    final DateTime deadline = DateTime.now().add(turnTimeout);
+    final _SseOutcome outcome = await _followEventStream(
+      callClient: callClient,
+      base: base,
+      password: password,
+      sessionId: sessionId,
+      tap: tap,
+      shouldAbort: shouldAbort,
+      fastProbe: () => _probeForEarlyAnswer(
+        callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+        promptMessageId: promptMessageId,
+      ),
+      deadline: deadline,
+    );
+    final AssistantTurn? early = outcome.earlyAnswer;
+    if (early != null) {
+      return tap.finish(early);
+    }
+    if (outcome.end == _SseEnd.aborted) {
+      await _abortRun(
+        callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+        promptMessageId: promptMessageId,
+      );
+    }
+    return _waitReadAnswer(
+      callClient,
+      base: base,
+      password: password,
+      sessionId: sessionId,
+      promptMessageId: promptMessageId,
+      tap: tap,
+      shouldAbort: shouldAbort,
+      deadline: deadline,
+      terminalSeen: outcome.end == _SseEnd.completed,
+      streamFailure: outcome.failure,
+    );
+  }
+
+  /// Completion read for both SSE endings: [terminalSeen] (a terminal
+  /// event arrived — the run is over, ONE read settles it) or the
+  /// long-poll fallback (the v1.55 bounded wait/read rounds, including
+  /// the ~5ms flip-race safety net). [streamFailure] is the
+  /// `execution.failed` error message — it only surfaces when the final
+  /// answer is empty (a failed run that still produced text answers
+  /// with that text).
+  Future<AssistantTurn> _waitReadAnswer({
+    required http.Client callClient,
+    required String base,
+    required String password,
+    required String sessionId,
+    required String? promptMessageId,
+    required _DeltaTap tap,
+    required bool Function()? shouldAbort,
+    required DateTime deadline,
+    required bool terminalSeen,
+    required String? streamFailure,
+  }) async {
+    List<Map<String, dynamic>> history = const <Map<String, dynamic>>[];
+    int answerIndex = -1;
+    if (terminalSeen) {
       if (_abortRequested(shouldAbort)) {
         await _abortRun(
           callClient,
           base: base,
           password: password,
           sessionId: sessionId,
+          promptMessageId: promptMessageId,
         );
       }
-
-      // Wait/read rounds. A wait answered in the ~5ms window before the
-      // run flips to `running` returns 204 immediately — a read that
-      // shows neither a new completed assistant message nor the run-end
-      // idle marker therefore needs one more wait (bounded above).
-      List<Map<String, dynamic>> history = const <Map<String, dynamic>>[];
-      int answerIndex = -1;
+      history = await _readMessages(
+        callClient,
+        base: base,
+        password: password,
+        sessionId: sessionId,
+      );
+      answerIndex = _answerIndexAfter(
+        history,
+        _indexOfMessageId(history, promptMessageId),
+      );
+    } else {
       for (int round = 0; round < _maxWaitRounds; round++) {
+        if (DateTime.now().isAfter(deadline)) {
+          throw LlmException('OpenCode Serve: request timeout.');
+        }
         await _waitIdle(
           callClient,
           base: base,
@@ -417,6 +864,7 @@ class OpenCodeServeClient extends LlmClient {
             base: base,
             password: password,
             sessionId: sessionId,
+            promptMessageId: promptMessageId,
           );
         }
         history = await _readMessages(
@@ -431,6 +879,7 @@ class OpenCodeServeClient extends LlmClient {
             base: base,
             password: password,
             sessionId: sessionId,
+            promptMessageId: promptMessageId,
           );
         }
         final int promptIndex = _indexOfMessageId(history, promptMessageId);
@@ -440,50 +889,226 @@ class OpenCodeServeClient extends LlmClient {
         // messages — extract and let the failure mapping speak.
         if (answerIndex >= 0 || _idleAfter(history, promptIndex)) break;
       }
+    }
+    // Final answer: the LAST assistant message after our prompt with
+    // `time.completed` set, its text parts concatenated.
+    if (answerIndex >= 0) {
+      final Map<String, dynamic> answer = history[answerIndex];
+      final String text = _assistantText(answer);
+      if (text.trim().isNotEmpty) {
+        return tap.finish(
+          AssistantTurn(content: text, usage: _tokensOf(answer)),
+        );
+      }
+    }
+    final String? failure = streamFailure ?? _failedIdleMessage(history);
+    if (failure != null) {
+      throw LlmException('OpenCode Serve: $failure');
+    }
+    throw LlmException('OpenCode Serve: the agent produced no text answer.');
+  }
 
-      // Final answer: the LAST assistant message after our prompt with
-      // `time.completed` set, its text parts concatenated.
-      if (answerIndex >= 0) {
-        final Map<String, dynamic> answer = history[answerIndex];
-        final String text = _assistantText(answer);
-        if (text.trim().isNotEmpty) {
-          // v1 surfaces the finished text as ONE delta — enough for the
-          // streaming-style UIs to render something (no SSE polling).
-          onDelta?.call(text);
-          return AssistantTurn(content: text, usage: _tokensOf(answer));
-        }
-      }
-      final String? failure = _failedIdleMessage(history);
-      if (failure != null) {
-        throw LlmException('OpenCode Serve: $failure');
-      }
-      throw LlmException('OpenCode Serve: the agent produced no text answer.');
-    } finally {
-      await _deleteSessionBestEffort(
-        callClient,
-        base: base,
-        password: password,
-        sessionId: sessionId,
-      );
+  /// The fast-path probe: ONE message read after the stream opened but
+  /// no `session.execution.started` arrived — an answer that completed
+  /// BEFORE the stream attached (the bus does not replay past events)
+  /// would otherwise wait out the full stream. Null = nothing settled
+  /// yet; the stream keeps following.
+  Future<AssistantTurn?> _probeForEarlyAnswer(
+    http.Client callClient, {
+    required String base,
+    required String password,
+    required String sessionId,
+    required String? promptMessageId,
+  }) async {
+    final List<Map<String, dynamic>> messages = await _readMessages(
+      callClient,
+      base: base,
+      password: password,
+      sessionId: sessionId,
+    );
+    final int answerIndex = _answerIndexAfter(
+      messages,
+      _indexOfMessageId(messages, promptMessageId),
+    );
+    if (answerIndex < 0) return null;
+    final Map<String, dynamic> answer = messages[answerIndex];
+    final String text = _assistantText(answer);
+    if (text.trim().isEmpty) return null;
+    return AssistantTurn(content: text, usage: _tokensOf(answer));
+  }
+
+  // ── Registry plumbing ───────────────────────────────────────────────────
+
+  /// The lazily created registry, or null once creation was attempted
+  /// and failed (the in-memory map is the degraded store then).
+  Future<OpenCodeSessionRegistry?> _sessionRegistry() async {
+    final OpenCodeSessionRegistry? existing = _registry;
+    if (existing != null) return existing;
+    if (_registryTried) return null;
+    _registryTried = true;
+    try {
+      return _registry = await OpenCodeSessionRegistry.create();
+    } catch (_) {
+      // Degraded to the in-memory map — silently, by design.
+      return null;
     }
   }
 
-  /// True when the caller asked for an abort at this moment.
-  bool _abortRequested(bool Function()? shouldAbort) =>
-      shouldAbort?.call() ?? false;
+  /// The remembered entry for [key]: the registry's row when present,
+  /// else the in-memory fallback (covers a registry whose persist step
+  /// failed after a save — this process still knows the binding).
+  Future<OpenCodeSessionEntry?> _findRememberedSession(String key) async {
+    final OpenCodeSessionRegistry? registry = await _sessionRegistry();
+    if (registry != null) {
+      final OpenCodeSessionEntry? entry = await registry.find(key);
+      if (entry != null) return entry;
+    }
+    return _memorySessions[key];
+  }
 
-  /// Creates the session for this turn. [modelRef] null (empty or
-  /// unparseable model) means the body omits `model` entirely and the
-  /// server picks its default. Model refs are NOT validated at create
-  /// time by the server — a bogus ref only fails later, at the run.
+  /// Remembers [entry] under [key]: always in the in-memory map, plus
+  /// the registry when usable. Persistence failures are swallowed by the
+  /// registry itself; a rethrow here would kill an ongoing chat for a
+  /// bookkeeping write.
+  Future<void> _rememberSession(String key, OpenCodeSessionEntry entry) async {
+    _memorySessions[key] = entry;
+    final OpenCodeSessionRegistry? registry = await _sessionRegistry();
+    if (registry == null) return;
+    try {
+      await registry.save(key, entry);
+    } catch (_) {
+      // The in-memory binding above still carries this run.
+    }
+  }
+
+  /// Drops the remembered binding for [key] everywhere.
+  Future<void> _forgetRememberedSession(String key) async {
+    _memorySessions.remove(key);
+    final OpenCodeSessionRegistry? registry = await _sessionRegistry();
+    if (registry == null) return;
+    try {
+      await registry.forget(key);
+    } catch (_) {
+      // Swallow — the re-created binding overwrites it right after.
+    }
+  }
+
+  /// The entry shape for [sessionId] with the model ref the transport
+  /// just used (null pieces when the model was unparseable — the server
+  /// default).
+  OpenCodeSessionEntry _entryFor(String sessionId, OpenCodeModelRef? ref) =>
+      OpenCodeSessionEntry(
+        sessionId: sessionId,
+        providerId: ref?.providerID,
+        modelId: ref?.id,
+      );
+
+  /// Refreshes a reused session's model when the preset's model changed
+  /// since the binding was saved: best-effort
+  /// `POST /api/session/{id}/model` (errors swallowed — the run itself
+  /// decides what it can use) followed by a re-save of the new pair.
+  /// Runs BEFORE prompting. A 404 here is swallowed too — the prompt
+  /// right after will 404 as well and take the self-heal path.
+  Future<void> _reconcileSessionModel(
+    http.Client callClient, {
+    required String base,
+    required String password,
+    required String key,
+    required OpenCodeSessionEntry entry,
+    required OpenCodeModelRef? modelRef,
+  }) async {
+    if (modelRef == null) return; // Nothing parseable to reconcile to.
+    if (entry.providerId == modelRef.providerID &&
+        entry.modelId == modelRef.id) {
+      return; // The remembered model already matches the preset.
+    }
+    try {
+      await _post(
+        callClient,
+        Uri.parse('$base/api/session/${entry.sessionId}/model'),
+        body: await encodeBodyOffIsolate(<String, dynamic>{
+          'model': modelRef.toJson(),
+        }),
+        base: base,
+        password: password,
+      );
+      await _rememberSession(key, _entryFor(entry.sessionId, modelRef));
+    } catch (_) {
+      // Best-effort by design — see the doc above.
+    }
+  }
+
+  /// The 404 self-heal: forget the dead binding, create a FRESH
+  /// session, save it under the same conversation key, answer its id.
+  Future<String> _healMissingSession(
+    http.Client callClient, {
+    required String base,
+    required String password,
+    required String key,
+    required OpenCodeModelRef? modelRef,
+  }) async {
+    await _forgetRememberedSession(key);
+    final String fresh = await _createSession(
+      callClient,
+      base: base,
+      password: password,
+      modelRef: modelRef,
+      titled: false,
+    );
+    await _rememberSession(key, _entryFor(fresh, modelRef));
+    return fresh;
+  }
+
+  // ── Prompt bodies ───────────────────────────────────────────────────────
+
+  /// Builds the persistent-session prompt body from [messages]: ONLY
+  /// the last user message travels (the server already holds every
+  /// earlier turn) — its text parts joined as `text`, its `image_url`
+  /// parts as `files` entries `{'uri': <data: URI>}`. Remote image URLs
+  /// are dropped: the prompt API takes inline data, not URLs ZAgents
+  /// would have to download itself. Missing/empty last user message →
+  /// the flattened history fallback (defensive — an empty prompt turn
+  /// would be a wasted server run).
+  Map<String, dynamic> _persistentPromptBody(
+    List<Map<String, dynamic>> messages,
+  ) {
+    Map<String, dynamic>? lastUser;
+    for (final Map<String, dynamic> message in messages) {
+      final String role = (message['role']?.toString() ?? '')
+          .trim()
+          .toLowerCase();
+      if (role == 'user') lastUser = message;
+    }
+    if (lastUser == null) {
+      return <String, dynamic>{'text': flattenOpenCodePrompt(messages)};
+    }
+    final _UserContent content = _readUserContent(lastUser['content']);
+    if (content.text.trim().isEmpty && content.files.isEmpty) {
+      return <String, dynamic>{'text': flattenOpenCodePrompt(messages)};
+    }
+    return <String, dynamic>{
+      'text': content.text,
+      if (content.files.isNotEmpty) 'files': content.files,
+    };
+  }
+
+  // ── HTTP protocol steps ──────────────────────────────────────────────────
+
+  /// Creates a session. [modelRef] null (empty or unparseable model)
+  /// means the body omits `model` and the server picks its default;
+  /// [titled] false (persistent) omits the title so the server
+  /// generates one from the first message, official-client style.
+  /// Model refs are NOT validated at create time by the server — a
+  /// bogus ref only fails later, at the run.
   Future<String> _createSession(
     http.Client callClient, {
     required String base,
     required String password,
     OpenCodeModelRef? modelRef,
+    required bool titled,
   }) async {
     final Map<String, dynamic> body = <String, dynamic>{
-      'title': kOpenCodeSessionTitle,
+      if (titled) 'title': kOpenCodeSessionTitle,
       if (modelRef != null) 'model': modelRef.toJson(),
     };
     final http.Response response = await _post(
@@ -503,20 +1128,21 @@ class OpenCodeServeClient extends LlmClient {
     return id;
   }
 
-  /// Posts the flattened prompt; answers the created user message's id
-  /// (null when the envelope is unusable — the answer lookup then
-  /// tolerates the whole list instead).
+  /// Posts the prompt [body] (flat `text` + optional `files` — the
+  /// v1-style `parts` array is never sent); answers the created user
+  /// message's id (null when the envelope is unusable — the answer
+  /// lookup then tolerates the whole list instead).
   Future<String?> _promptSession(
     http.Client callClient, {
     required String base,
     required String password,
     required String sessionId,
-    required String text,
+    required Map<String, dynamic> body,
   }) async {
     final http.Response response = await _post(
       callClient,
       Uri.parse('$base/api/session/$sessionId/prompt'),
-      body: await encodeBodyOffIsolate(<String, dynamic>{'text': text}),
+      body: await encodeBodyOffIsolate(body),
       base: base,
       password: password,
     );
@@ -608,15 +1234,17 @@ class OpenCodeServeClient extends LlmClient {
     }
   }
 
-  /// The abort path: interrupt the run, read the messages one last time
-  /// and keep whatever partial assistant text exists (may be ''). The
-  /// session delete still runs from `_runTurn`'s `finally`. Always
-  /// throws [LlmAbortedException] — the caller never continues.
+  /// The abort path: interrupt the run, read the messages one last
+  /// time and keep whatever partial assistant text exists after OUR
+  /// prompt (may be ''). The ephemeral session delete still runs from
+  /// `_ephemeralTurn`'s `finally`; a persistent session is kept.
+  /// Always throws [LlmAbortedException] — the caller never continues.
   Future<Never> _abortRun(
     http.Client callClient, {
     required String base,
     required String password,
     required String sessionId,
+    required String? promptMessageId,
   }) async {
     String partial = '';
     try {
@@ -632,19 +1260,95 @@ class OpenCodeServeClient extends LlmClient {
         password: password,
         sessionId: sessionId,
       );
-      // Partial: the LAST assistant message, completed or not, its
-      // text parts only.
-      partial = _lastAssistantText(messages);
+      partial = _lastAssistantAfter(
+        messages,
+        _indexOfMessageId(messages, promptMessageId),
+      );
     } catch (_) {
       // Best-effort partial recovery — '' is a legitimate partial.
     }
     throw LlmAbortedException(partial);
   }
 
-  /// The last assistant message's concatenated text parts, or '' when
-  /// the list has no assistant message at all.
-  String _lastAssistantText(List<Map<String, dynamic>> messages) {
-    for (int i = messages.length - 1; i >= 0; i--) {
+  // ── Live event stream (SSE) ─────────────────────────────────────────────
+
+  /// Opens the event bus for [sessionId] and follows it to a verdict:
+  /// terminal (read now), unhealthy (long-poll fallback), or aborted.
+  /// Stream-own failures NEVER throw — they hand the turn over; only
+  /// the overall turn deadline does. The subscription is ALWAYS
+  /// cancelled before returning (abort included).
+  Future<_SseOutcome> _followEventStream({
+    required http.Client callClient,
+    required String base,
+    required String password,
+    required String sessionId,
+    required _DeltaTap tap,
+    required bool Function()? shouldAbort,
+    required Future<AssistantTurn?> Function() fastProbe,
+    required DateTime deadline,
+  }) async {
+    http.StreamedResponse response;
+    try {
+      final http.Request request = http.Request('GET', _eventUri(base))
+        ..headers['authorization'] = openCodeBasicAuthHeader(password)
+        ..headers['accept'] = 'text/event-stream';
+      response = await callClient
+          .send(request)
+          .timeout(OpenCodeServeClient.sseConnectTimeout);
+    } catch (_) {
+      // Connect error or timeout — the long-poll path takes over.
+      return const _SseOutcome(_SseEnd.fallback);
+    }
+    if (response.statusCode != 200) {
+      try {
+        await response.stream.drain<void>();
+      } catch (_) {
+        // Draining must not mask the fallback verdict.
+      }
+      return const _SseOutcome(_SseEnd.fallback);
+    }
+    final _EventStreamFollower follower = _EventStreamFollower(
+      sessionId: sessionId,
+      tap: tap,
+    );
+    final StreamSubscription<List<int>> subscription = response.stream.listen(
+      follower.onChunk,
+      onDone: follower.onDone,
+      onError: follower.onError,
+      cancelOnError: true,
+    );
+    try {
+      return await follower.run(
+        shouldAbort: shouldAbort,
+        fastProbe: fastProbe,
+        deadline: deadline,
+      );
+    } finally {
+      try {
+        await subscription.cancel();
+      } catch (_) {
+        // Never let cleanup mask the verdict.
+      }
+    }
+  }
+
+  /// The event-bus URL: repeated `types` query parameters (the server
+  /// takes them REPEATED — a comma-joined list is invalid on this
+  /// endpoint).
+  Uri _eventUri(String base) => Uri.parse('$base/api/event').replace(
+    queryParameters: <String, List<String>>{'types': kOpenCodeEventTypes},
+  );
+
+  // ── Answer extraction (the v1.55 recipe) ────────────────────────────────
+
+  /// The LAST assistant message after [promptIndex], completed or not —
+  /// the abort partial; '' when none exists. A null prompt id makes
+  /// this the whole list, the v1.55 behavior for unusable envelopes.
+  String _lastAssistantAfter(
+    List<Map<String, dynamic>> messages,
+    int promptIndex,
+  ) {
+    for (int i = messages.length - 1; i > promptIndex; i--) {
       if (messages[i]['type'] == 'assistant') {
         return _assistantText(messages[i]);
       }
@@ -683,7 +1387,9 @@ class OpenCodeServeClient extends LlmClient {
   }
 
   /// True when a run-end idle marker sits after [promptIndex]. A fresh
-  /// session only ever sees OUR run's marker, so this is unambiguous.
+  /// session only ever sees OUR run's marker, so this is unambiguous;
+  /// on a persistent session the marker of the just-finished run is the
+  /// only one that can appear after OUR prompt.
   bool _idleAfter(List<Map<String, dynamic>> messages, int promptIndex) {
     for (int i = promptIndex + 1; i < messages.length; i++) {
       if (messages[i]['type'] == 'idle') return true;
@@ -717,6 +1423,12 @@ class OpenCodeServeClient extends LlmClient {
     if (input == null || output == null) return null;
     return TokenUsage(promptTokens: input, completionTokens: output);
   }
+
+  /// True when the caller asked for an abort at this moment.
+  bool _abortRequested(bool Function()? shouldAbort) =>
+      shouldAbort?.call() ?? false;
+
+  // ── HTTP plumbing ───────────────────────────────────────────────────────
 
   /// Auth headers for one request; POSTs carry the JSON content type
   /// the server REQUIRES (a body without it is answered 415).
@@ -829,4 +1541,340 @@ class OpenCodeServeClient extends LlmClient {
     }
     return response;
   }
+}
+
+/// How following the event stream for one turn ended.
+enum _SseEnd {
+  /// A terminal event arrived (succeeded / failed / interrupted) — the
+  /// run is over; read the messages once.
+  completed,
+
+  /// The stream proved unhealthy (connect failure, non-200, ended or
+  /// erroring mid-turn, silent past the idle watchdog) — the long-poll
+  /// core takes over.
+  fallback,
+
+  /// `shouldAbort` turned true mid-stream — interrupt, partial read,
+  /// [LlmAbortedException].
+  aborted,
+}
+
+/// One event-stream follow's result: the [end] verdict plus the
+/// payloads individual endings carry.
+class _SseOutcome {
+  const _SseOutcome(this.end, {this.failure, this.earlyAnswer});
+
+  /// How the follow ended.
+  final _SseEnd end;
+
+  /// `session.execution.failed`'s `data.error.message` — surfaces only
+  /// when the final read finds no text answer (a failed run that still
+  /// produced text answers with that text).
+  final String? failure;
+
+  /// Fast-path probe hit: the run completed before the stream attached,
+  /// so the answer ships without another read.
+  final AssistantTurn? earlyAnswer;
+}
+
+/// Live-delta tap for one turn: forwards [session.text.delta] text into
+/// the caller's `onDelta` while remembering whether ANYTHING streamed
+/// live. That flag drives the v1.56 re-emission rule: a turn that
+/// streamed live deltas must not re-emit its whole final text at the
+/// end (the chat UI already rendered it live and the final turn
+/// replaces it); a turn that fell back to the long-poll path emits the
+/// finished text as ONE delta — the v1.55 behavior, kept so
+/// non-streaming callers still see the answer as a delta.
+class _DeltaTap {
+  _DeltaTap(this._onDelta);
+
+  final void Function(String delta)? _onDelta;
+
+  /// Whether any live delta was forwarded.
+  bool _streamed = false;
+
+  /// Streams one live delta through (if the caller listens at all).
+  void call(String delta) {
+    _streamed = true;
+    _onDelta?.call(delta);
+  }
+
+  /// Emits [text] as the single finished delta — only when nothing
+  /// streamed live beforehand.
+  void emitFinalOnce(String text) {
+    if (!_streamed) _onDelta?.call(text);
+  }
+
+  /// Finishes [turn]: the final-delta rule applied, then the turn.
+  AssistantTurn finish(AssistantTurn turn) {
+    emitFinalOnce(turn.content);
+    return turn;
+  }
+}
+
+/// Live SSE consumer for one turn. The HTTP subscription (the producer)
+/// feeds bytes into [onChunk]; [run] (the consumer) interprets parsed
+/// envelopes between bounded ticks — every tick polls `shouldAbort`,
+/// checks the fast-probe deadline, the idle watchdog and the overall
+/// turn deadline, so even a byte-silent stream stays abortable and
+/// bounded. Library-private by design.
+class _EventStreamFollower {
+  _EventStreamFollower({required this.sessionId, required this.tap});
+
+  /// The session whose events this turn cares about — everything else
+  /// on the bus is dropped (a `opencode serve` instance may serve other
+  /// clients at the same time).
+  final String sessionId;
+
+  /// The turn's live-delta tap.
+  final _DeltaTap tap;
+
+  /// Undecoded bytes of the frame currently being received.
+  final List<int> _pending = <int>[];
+
+  /// Parsed envelopes waiting for interpretation.
+  final List<Map<String, dynamic>> _events = <Map<String, dynamic>>[];
+
+  /// Completed whenever bytes arrive, an envelope lands or the stream
+  /// ends — the run loop's bounded wait wakes early.
+  Completer<void> _signal = Completer<void>();
+
+  /// True once the byte stream ended (done OR error) — without a
+  /// terminal event that means the stream went unhealthy mid-turn.
+  bool _closed = false;
+
+  /// True when OUR session's `session.execution.started` was seen — it
+  /// gates the fast-path probe (a run that finished before the stream
+  /// attached never emits one).
+  bool _runStarted = false;
+
+  /// The fast-path probe already ran — it is strictly one-shot.
+  bool _probed = false;
+
+  /// Last moment ANY bytes arrived — resets the idle watchdog; the
+  /// server's 15s heartbeats keep a healthy stream above water.
+  DateTime _lastActivity = DateTime.now();
+
+  /// Producer: one chunk of event-bus bytes. Splits complete frames out
+  /// of the pending buffer and wakes the run loop.
+  void onChunk(List<int> chunk) {
+    _lastActivity = DateTime.now();
+    _pending.addAll(chunk);
+    _drainFrames();
+    _ping();
+  }
+
+  /// Producer: the stream ended cleanly — "closed without terminal" is
+  /// the unhealthy-stream verdict downstream.
+  void onDone() {
+    _closed = true;
+    _ping();
+  }
+
+  /// Producer: the stream errored — same verdict as ending.
+  void onError(Object error) {
+    _closed = true;
+    _ping();
+  }
+
+  void _ping() {
+    if (!_signal.isCompleted) _signal.complete();
+  }
+
+  /// Splits the pending bytes into complete frames at `\n\n`
+  /// boundaries and parses each. Splitting on BYTES (not decoded text)
+  /// is UTF-8-safe: the separator is ASCII and multibyte sequences
+  /// never contain a raw `\n` byte, so a delta split across chunks
+  /// cannot be decoded half-way.
+  void _drainFrames() {
+    while (true) {
+      int separator = -1;
+      for (int i = 0; i + 1 < _pending.length; i++) {
+        if (_pending[i] == 10 && _pending[i + 1] == 10) {
+          separator = i;
+          break;
+        }
+      }
+      if (separator < 0) return;
+      final List<int> frame = _pending.sublist(0, separator);
+      _pending.removeRange(0, separator + 2);
+      _parseFrame(utf8.decode(frame, allowMalformed: true));
+    }
+  }
+
+  /// Parses one frame's `data:` lines into an envelope and queues it.
+  /// `:`-prefixed heartbeat lines are skipped, as are `event:`/`id:`
+  /// metadata lines (the event type rides inside the JSON payload).
+  /// Multiple `data:` lines join with `\n` per the SSE shape before the
+  /// JSON decode; an undecodable frame is dropped, never fatal.
+  void _parseFrame(String frame) {
+    final List<String> dataLines = <String>[];
+    for (final String rawLine in frame.split('\n')) {
+      final String line = rawLine.trimRight(); // Tolerate stray \r.
+      if (line.isEmpty || line.startsWith(':')) continue;
+      if (line.startsWith('data:')) {
+        dataLines.add(line.substring('data:'.length).trimLeft());
+      }
+    }
+    if (dataLines.isEmpty) return;
+    final Map<String, dynamic>? envelope = asJsonMap(
+      tryDecodeJson(dataLines.join('\n')),
+    );
+    if (envelope != null) _events.add(envelope);
+  }
+
+  /// The consumer loop. Iteration order is deliberate: interpret what
+  /// landed first (a queued terminal beats a closed stream), then the
+  /// closed/abort/deadline checks, then the one-shot probe, then the
+  /// idle watchdog — and only then the bounded wait for more bytes.
+  Future<_SseOutcome> run({
+    required bool Function()? shouldAbort,
+    required Future<AssistantTurn?> Function() fastProbe,
+    required DateTime deadline,
+  }) async {
+    final Stopwatch opened = Stopwatch()..start();
+    while (true) {
+      while (_events.isNotEmpty) {
+        final _SseOutcome? outcome = _interpret(_events.removeAt(0));
+        if (outcome != null) return outcome;
+      }
+      if (_closed) {
+        return const _SseOutcome(_SseEnd.fallback);
+      }
+      if (shouldAbort?.call() ?? false) {
+        return const _SseOutcome(_SseEnd.aborted);
+      }
+      if (DateTime.now().isAfter(deadline)) {
+        throw LlmException('OpenCode Serve: request timeout.');
+      }
+      if (!_probed &&
+          !_runStarted &&
+          opened.elapsed >= OpenCodeServeClient.fastProbeDelay) {
+        _probed = true;
+        final AssistantTurn? answer = await fastProbe();
+        if (answer != null) {
+          return _SseOutcome(_SseEnd.completed, earlyAnswer: answer);
+        }
+      }
+      if (DateTime.now().difference(_lastActivity) >
+          OpenCodeServeClient.streamIdleTimeout) {
+        return const _SseOutcome(_SseEnd.fallback);
+      }
+      if (_signal.isCompleted) _signal = Completer<void>();
+      await Future.any(<Future<void>>[
+        _signal.future,
+        Future<void>.delayed(OpenCodeServeClient.abortPollInterval),
+      ]);
+    }
+  }
+
+  /// Interprets one envelope: non-null = the loop's verdict, null =
+  /// keep following. Routing is by `data.sessionID` (the bus carries
+  /// every session's traffic; only ours matters), with the event type at
+  /// the envelope top level and the payload (`delta`, `error`) under
+  /// `data`.
+  _SseOutcome? _interpret(Map<String, dynamic> envelope) {
+    final String type = envelope['type']?.toString() ?? '';
+    final Map<String, dynamic> data =
+        asJsonMap(envelope['data']) ?? const <String, dynamic>{};
+    // The bus always greets with server.connected first — it only proves
+    // the stream is alive, never that our run started.
+    if (type == 'server.connected') return null;
+    if (data['sessionID']?.toString() != sessionId) return null;
+    switch (type) {
+      case 'session.execution.started':
+        _runStarted = true;
+        return null;
+      case 'session.text.delta':
+        {
+          final String delta = data['delta']?.toString() ?? '';
+          if (delta.isNotEmpty) tap(delta);
+          return null;
+        }
+      case 'session.execution.succeeded':
+      case 'session.execution.interrupted':
+        return const _SseOutcome(_SseEnd.completed);
+      case 'session.execution.failed':
+        {
+          final String? message = asJsonMap(
+            data['error'],
+          )?['message']?.toString();
+          return _SseOutcome(
+            _SseEnd.completed,
+            failure: (message == null || message.isEmpty)
+                ? 'the run failed.'
+                : message,
+          );
+        }
+      case 'session.reasoning.delta':
+        // Deliberately dropped: the chat UI has no separate reasoning
+        // surface yet (v1.56), and mixing thinking into the answer text
+        // would corrupt the final message. Revisit when a reasoning pane
+        // lands — the event type is already subscribed above.
+        return null;
+      case 'session.status':
+        // Retry chatter (status.type 'retry') is informational only.
+        return null;
+      default:
+        // text.started/ended, usage.updated and any future types are
+        // bookkeeping; the message read stays the source of truth.
+        return null;
+    }
+  }
+}
+
+/// Extracted pieces of one user message's content for the persistent
+/// prompt: the joined text parts plus data: image attachments.
+class _UserContent {
+  const _UserContent(this.text, this.files);
+
+  /// The message's text parts, joined.
+  final String text;
+
+  /// `{'uri': <data: URI>}` entries for every inline image part.
+  final List<Map<String, dynamic>> files;
+}
+
+/// Reads one user `content` (String or OpenAI-style parts list): text
+/// parts (and bare strings) join into [text]; `image_url` parts with a
+/// `data:` URI (map-shaped `image_url` or a bare string) become
+/// `{'uri': …}` files entries. Remote image URLs are skipped — the
+/// prompt API takes inline data, not URLs the app would need to
+/// download first. Defensive about shapes: anything unreadable
+/// stringifies instead of throwing.
+_UserContent _readUserContent(Object? content) {
+  if (content is String) {
+    return _UserContent(content, const <Map<String, dynamic>>[]);
+  }
+  if (content is List) {
+    final StringBuffer text = StringBuffer();
+    final List<Map<String, dynamic>> files = <Map<String, dynamic>>[];
+    for (final Object? part in content) {
+      if (part is Map<String, dynamic>) {
+        final Object? type = part['type'];
+        if (type == 'text' || (type == null && part['text'] != null)) {
+          final Object? textPart = part['text'];
+          if (textPart != null) text.write(textPart.toString());
+        } else if (type == 'image_url') {
+          final Object? image = part['image_url'];
+          String? url;
+          if (image is Map<String, dynamic>) {
+            url = image['url']?.toString();
+          } else if (image is String) {
+            url = image;
+          }
+          if (url != null && url.startsWith('data:')) {
+            files.add(<String, dynamic>{'uri': url});
+          }
+        }
+      } else if (part is String) {
+        text.write(part);
+      }
+    }
+    return _UserContent(text.toString(), files);
+  }
+  return _UserContent(
+    content?.toString() ?? '',
+    const <Map<String, dynamic>>[],
+  );
 }

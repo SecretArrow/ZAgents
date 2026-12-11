@@ -17,6 +17,7 @@ import 'llm_client.dart';
 import 'make_plugins.dart';
 import 'module_registry.dart';
 import 'module_runtime.dart';
+import 'opencode_client.dart';
 import 'skill_registry.dart';
 import 'tool_executor.dart';
 
@@ -2032,6 +2033,8 @@ class ChatController extends Notifier<ChatState> {
       apiKey: settings.apiKey,
       model: settings.model,
       engine: settings.engine,
+      // v1.56.0 — OpenCode Serve reuses one server session per chat.
+      conversationKey: run.sessionId,
     );
     final tools = settings.agentMode
         ? buildAgentTools(planFirst: settings.planFirst)
@@ -3515,6 +3518,28 @@ class ChatController extends Notifier<ChatState> {
       await ref.read(sessionSandboxProvider).deleteSession(id);
     } catch (_) {
       // Sandbox cleanup is best-effort: the transcript is already gone.
+    }
+    // v1.56.0 — the chat may have owned a persistent OpenCode Serve
+    // session. With the engine active, pass the live endpoint so the
+    // server-side context is deleted too (the ambient statics inside
+    // forgetOpenCodeSession are empty right after an app restart — this
+    // makes the cleanup restart-proof). With any other engine active the
+    // binding is stale anyway: forget the registry row only, no DELETE
+    // against an unrelated provider's URL. Never throws, never blocks
+    // the local deletion on network errors.
+    {
+      final AppSettings active = ref.read(settingsProvider);
+      try {
+        if (active.engine == LlmEngine.opencodeServe) {
+          await forgetOpenCodeSession(
+            id,
+            baseUrl: active.baseUrl,
+            password: active.apiKey,
+          );
+        } else {
+          await forgetOpenCodeSession(id);
+        }
+      } catch (_) {}
     }
     if (_activeSessionId == id) {
       _activeSessionId = null;

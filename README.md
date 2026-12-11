@@ -37,15 +37,18 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
   - ✅ validasi (nama wajib, URL wajib, nama ganda ditolak) + hapus provider
     dengan konfirmasi, aktifkan provider satu ketukan (⚡),
   - migrasi otomatis dari key lama.
-  - 🆕 **OpenCode Serve (v1.55.0)** — [opencode](https://opencode.ai) punya mode
-    headless: jalankan **`opencode serve`** di komputer (default
-    `http://127.0.0.1:4096`; set `OPENCODE_PASSWORD`) lalu isi **URL + password**
-    di preset OpenCode Serve (field API key = password tsb, Basic auth user
-    `opencode`) — daftar model diambil **live** dari `GET /api/model`
-    (id `providerID/modelID`). Tiap giliran chat = satu session server: prompt
-    dikirim → agent OpenCode berjalan dengan tools-nya sendiri di sisi server →
-    jawaban final dibaca; tombol **Stop** meng-interrupt run, dan session
-    selalu dihapus setelahnya.
+  - 🆕 **OpenCode Serve (v1.55.0 → v1.56.0)** — [opencode](https://opencode.ai)
+    punya mode headless: jalankan **`opencode serve`** di komputer (set
+    `OPENCODE_PASSWORD`) lalu isi **URL + password** di presetnya (field API
+    key = password tsb, Basic auth user `opencode`). Sejak v1.56.0 tiap chat
+    memegang **satu session server persisten**: konteks percakapan dikelola
+    server seperti klien resmi OpenCode — app tidak lagi mengirim ulang
+    seluruh riwayat per giliran; jawaban streaming **live (SSE, delta tampil
+    realtime, fallback otomatis ke wait+read)**; lampiran gambar dikirim
+    sebagai data URI files; pergantian model di tengah chat otomatis
+    di-reconcile ke sesi (`POST /api/session/{id}/model`); server kehilangan
+    sesi (404) → sesi baru dibuat otomatis (self-heal); dan sesi server
+    dihapus saat chat dihapus.
 - **Katalog model live** — pemilih model selalu terikat ke **provider yang
   di-set default di Settings** (nama provider + host tampil di header) dan
   mengambil daftar langsung dari `GET {baseUrl}/models`, lengkap dengan:
