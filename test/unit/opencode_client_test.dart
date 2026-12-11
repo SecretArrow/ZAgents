@@ -1174,14 +1174,8 @@ void main() {
             'http://127.0.0.1:4096/api/session/ses_a/prompt';
         const String promptUrlB =
             'http://127.0.0.1:4096/api/session/ses_b/prompt';
-        expect(
-          server.urls.where((String u) => u == promptUrlA),
-          hasLength(2),
-        );
-        expect(
-          server.urls.where((String u) => u == promptUrlB),
-          hasLength(1),
-        );
+        expect(server.urls.where((String u) => u == promptUrlA), hasLength(2));
+        expect(server.urls.where((String u) => u == promptUrlB), hasLength(1));
 
         // The registry binds each chat key to its OWN, distinct session —
         // the per-chat separation the whole feature exists for.
