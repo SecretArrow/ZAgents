@@ -217,6 +217,18 @@ void main() {
 
     // v1.10.0: long-pressing a (non-active) provider card opens the
     // confirmation dialog; cancelling keeps the connection unchanged.
+    // v1.56.0: OpenCode Serve leads the provider list, pushing InferHub's
+    // card below the fold — scroll it into view first (the providers
+    // manager paginates its cards).
+    if (find.byKey(const Key('provider-InferHub')).evaluate().isEmpty) {
+      await tester.dragUntilVisible(
+        find.byKey(const Key('provider-InferHub')),
+        find.byType(ListView),
+        const Offset(0, -250),
+      );
+    }
+    await tester.ensureVisible(find.byKey(const Key('provider-InferHub')));
+    await tester.pumpAndSettle();
     await tester.longPress(find.byKey(const Key('provider-InferHub')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('provider-activate-dialog')), findsOneWidget);

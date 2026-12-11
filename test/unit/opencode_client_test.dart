@@ -94,12 +94,10 @@ Map<String, dynamic> _foreignDelta(String text) => _evt(
 );
 
 /// A scripted SSE response: [frames] (complete frame strings, each
-/// already ending in `\n\n`) render as the body. [status] fails the
-/// stream outright (the transport must fall back to the long-poll
-/// path); [holdOpen] keeps the stream OPEN after the frames — a
-/// mid-turn silent or still-streaming connection no finite body can
-/// express. (A failing event endpoint is scripted as a plain
-/// `http.Response` with a 500 status instead.)
+/// already ending in `\n\n`) render as the body; [holdOpen] keeps the
+/// stream OPEN after the frames — a mid-turn silent or still-streaming
+/// connection no finite body can express. (A failing event endpoint is
+/// scripted as a plain `http.Response` with a 500 status instead.)
 class _SseStep {
   _SseStep(this.frames, {this.holdOpen = false});
 
