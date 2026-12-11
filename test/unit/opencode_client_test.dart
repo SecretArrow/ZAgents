@@ -1048,6 +1048,157 @@ void main() {
     });
 
     test(
+      'per-chat isolation: every conversation key gets its OWN session',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        const LlmConfig chat2Config = LlmConfig(
+          baseUrl: 'http://127.0.0.1:4096/',
+          apiKey: 'secret',
+          model: 'anthropic/claude-sonnet-4-5',
+          conversationKey: 'chat-2',
+        );
+        final _ScriptedServer server = _ScriptedServer(<Object>[
+          // Chat A, turn 1: a fresh key → its own session ses_a.
+          _json(<String, dynamic>{
+            'data': <String, dynamic>{'id': 'ses_a'},
+          }),
+          _json(<String, dynamic>{
+            'data': <String, dynamic>{
+              'id': 'msg_ua',
+              'type': 'user',
+              'time': <String, dynamic>{'created': '2026-02-01T00:00:00.000Z'},
+            },
+          }),
+          _SseStep(<String>[
+            _sseFrame(_connected()),
+            _sseFrame(_started('ses_a')),
+            _sseFrame(_delta('ses_a', 'Hel')),
+            _sseFrame(_delta('ses_a', 'lo!')),
+            _sseFrame(_succeeded('ses_a')),
+          ]),
+          _json(<String, dynamic>{
+            'data': <Map<String, dynamic>>[
+              _userMessage('msg_ua', 'hi'),
+              _assistantMessage('msg_aa', 'Hello!', tokens: _tokens()),
+              _idle('succeeded'),
+            ],
+          }),
+          // Chat B, turn 1: a DIFFERENT key → its own session ses_b, never
+          // ses_a, no matter that both run on the same client.
+          _json(<String, dynamic>{
+            'data': <String, dynamic>{'id': 'ses_b'},
+          }),
+          _json(<String, dynamic>{
+            'data': <String, dynamic>{
+              'id': 'msg_ub',
+              'type': 'user',
+              'time': <String, dynamic>{'created': '2026-02-01T00:00:00.000Z'},
+            },
+          }),
+          _SseStep(<String>[
+            _sseFrame(_connected()),
+            _sseFrame(_started('ses_b')),
+            _sseFrame(_delta('ses_b', 'Bon')),
+            _sseFrame(_delta('ses_b', 'jour!')),
+            _sseFrame(_succeeded('ses_b')),
+          ]),
+          _json(<String, dynamic>{
+            'data': <Map<String, dynamic>>[
+              _userMessage('msg_ub', 'salut'),
+              _assistantMessage('msg_ab', 'Bonjour!', tokens: _tokens()),
+              _idle('succeeded'),
+            ],
+          }),
+          // Chat A, turn 2: back on the first key — reuses ses_a, so a
+          // third create must never happen.
+          _json(<String, dynamic>{
+            'data': <String, dynamic>{
+              'id': 'msg_ua2',
+              'type': 'user',
+              'time': <String, dynamic>{'created': '2026-02-01T00:00:00.000Z'},
+            },
+          }),
+          _SseStep(<String>[
+            _sseFrame(_connected()),
+            _sseFrame(_started('ses_a')),
+            _sseFrame(_delta('ses_a', 'Age')),
+            _sseFrame(_delta('ses_a', 'ain!')),
+            _sseFrame(_succeeded('ses_a')),
+          ]),
+          _json(<String, dynamic>{
+            'data': <Map<String, dynamic>>[
+              _userMessage('msg_ua', 'hi'),
+              _assistantMessage('msg_aa', 'Hello!'),
+              _userMessage('msg_ua2', 'again'),
+              _assistantMessage('msg_aa2', 'Hello again!', tokens: _tokens()),
+              _idle('succeeded'),
+            ],
+          }),
+        ]);
+        final OpenCodeServeClient client = OpenCodeServeClient(
+          client: server.asClient,
+        );
+
+        final AssistantTurn a1 = await client.complete(
+          config: _persistentConfig,
+          messages: _messages,
+        );
+        expect(a1.content, 'Hello!');
+
+        final AssistantTurn b1 = await client.complete(
+          config: chat2Config,
+          messages: <Map<String, dynamic>>[
+            <String, dynamic>{'role': 'user', 'content': 'salut'},
+          ],
+        );
+        expect(b1.content, 'Bonjour!');
+
+        final AssistantTurn a2 = await client.complete(
+          config: _persistentConfig,
+          messages: <Map<String, dynamic>>[
+            <String, dynamic>{'role': 'user', 'content': 'again'},
+          ],
+        );
+        expect(a2.content, 'Hello again!');
+
+        // Exactly TWO creates — one per chat; chat A's second turn reused
+        // its own session instead of creating a third.
+        expect(
+          server.urls.where(
+            (String u) => u == 'http://127.0.0.1:4096/api/session',
+          ),
+          hasLength(2),
+        );
+        // Every chat prompted into ITS OWN session id only.
+        const String promptUrlA =
+            'http://127.0.0.1:4096/api/session/ses_a/prompt';
+        const String promptUrlB =
+            'http://127.0.0.1:4096/api/session/ses_b/prompt';
+        expect(
+          server.urls.where((String u) => u == promptUrlA),
+          hasLength(2),
+        );
+        expect(
+          server.urls.where((String u) => u == promptUrlB),
+          hasLength(1),
+        );
+
+        // The registry binds each chat key to its OWN, distinct session —
+        // the per-chat separation the whole feature exists for.
+        final OpenCodeSessionRegistry registry =
+            await OpenCodeSessionRegistry.create();
+        final OpenCodeSessionEntry? entryA = await registry.find('chat-1');
+        final OpenCodeSessionEntry? entryB = await registry.find('chat-2');
+        expect(entryA?.sessionId, 'ses_a');
+        expect(entryB?.sessionId, 'ses_b');
+        expect(entryA!.sessionId, isNot(entryB!.sessionId));
+
+        // Persistent sessions are never deleted while their chats live.
+        expect(server.methods.contains('DELETE'), isFalse);
+      },
+    );
+
+    test(
       'model reconcile: stored model differs → POST model before prompt',
       () async {
         SharedPreferences.setMockInitialValues(<String, Object>{
