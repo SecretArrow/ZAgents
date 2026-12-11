@@ -66,13 +66,12 @@ class _ScriptedServer {
   http.Client get asClient => MockClient(_handle);
 }
 
-Map<String, dynamic> _userMessage(String id, String text) =>
-    <String, dynamic>{
-      'id': id,
-      'time': <String, dynamic>{'created': '2026-02-01T00:00:00.000Z'},
-      'text': text,
-      'type': 'user',
-    };
+Map<String, dynamic> _userMessage(String id, String text) => <String, dynamic>{
+  'id': id,
+  'time': <String, dynamic>{'created': '2026-02-01T00:00:00.000Z'},
+  'text': text,
+  'type': 'user',
+};
 
 Map<String, dynamic> _assistantMessage(
   String id,
@@ -100,7 +99,7 @@ Map<String, dynamic> _assistantMessage(
     },
   ],
   'finish': <String, dynamic>{'reason': 'stop'},
-  if (tokens != null) 'tokens': tokens,
+  'tokens': ?tokens,
 };
 
 Map<String, dynamic> _idle(String outcome, {String? error}) =>
@@ -218,10 +217,10 @@ void main() {
           <String, dynamic>{'role': 'user', 'content': 'Summarize.'},
         ]),
         'System context: You are ZAgents.\n\n'
-            'User: Read NOTES.md.\n\n'
-            'Assistant: Reading it.\n\n'
-            'Tool result: 42 lines\n\n'
-            'User: Summarize.',
+        'User: Read NOTES.md.\n\n'
+        'Assistant: Reading it.\n\n'
+        'Tool result: 42 lines\n\n'
+        'User: Summarize.',
       );
     });
 
@@ -331,7 +330,9 @@ void main() {
 
     test('wait race: a read without a new assistant waits again', () async {
       final _ScriptedServer server = _ScriptedServer(<http.Response>[
-        _json(<String, dynamic>{'data': <String, dynamic>{'id': 'ses_1'}}),
+        _json(<String, dynamic>{
+          'data': <String, dynamic>{'id': 'ses_1'},
+        }),
         _json(<String, dynamic>{
           'data': <String, dynamic>{'id': 'msg_u1', 'type': 'user'},
         }),
@@ -377,7 +378,9 @@ void main() {
 
     test('failed idle outcome surfaces the server error message', () async {
       final _ScriptedServer server = _ScriptedServer(<http.Response>[
-        _json(<String, dynamic>{'data': <String, dynamic>{'id': 'ses_1'}}),
+        _json(<String, dynamic>{
+          'data': <String, dynamic>{'id': 'ses_1'},
+        }),
         _json(<String, dynamic>{
           'data': <String, dynamic>{'id': 'msg_u1', 'type': 'user'},
         }),
@@ -441,7 +444,9 @@ void main() {
 
     test('abort mid-run: interrupt, partial text, session cleanup', () async {
       final _ScriptedServer server = _ScriptedServer(<http.Response>[
-        _json(<String, dynamic>{'data': <String, dynamic>{'id': 'ses_1'}}),
+        _json(<String, dynamic>{
+          'data': <String, dynamic>{'id': 'ses_1'},
+        }),
         _json(<String, dynamic>{
           'data': <String, dynamic>{'id': 'msg_u1', 'type': 'user'},
         }),
@@ -586,14 +591,11 @@ void main() {
     });
 
     test('answers null for auth failures and unreachable servers', () async {
-      final _ScriptedServer unauthorized = _ScriptedServer(
-        <http.Response>[
-          _json(
-            <String, dynamic>{'message': 'Authentication required'},
-            status: 401,
-          ),
-        ],
-      );
+      final _ScriptedServer unauthorized = _ScriptedServer(<http.Response>[
+        _json(<String, dynamic>{
+          'message': 'Authentication required',
+        }, status: 401),
+      ]);
       final OpenCodeServeClient refusing = OpenCodeServeClient(
         client: unauthorized.asClient,
       );
@@ -608,9 +610,7 @@ void main() {
       final http.Client dead = MockClient((http.Request request) async {
         throw const SocketException('connection refused');
       });
-      final OpenCodeServeClient unreachable = OpenCodeServeClient(
-        client: dead,
-      );
+      final OpenCodeServeClient unreachable = OpenCodeServeClient(client: dead);
       expect(
         await unreachable.probeVersion(
           baseUrl: 'http://127.0.0.1:4096',

@@ -31,17 +31,32 @@ final String _basicAuthSecret = 'Basic ${base64Encode(_secretBytes)}';
 
 /// Password bytes kept in a separate declaration so the expected header
 /// never relies on same-quote interpolation nesting.
-const List<int> _secretBytes = <int>[0x6f, 0x70, 0x65, 0x6e, 0x63, 0x6f,
-    0x64, 0x65, 0x3a, 0x73, 0x65, 0x63, 0x72, 0x65, 0x74];
+const List<int> _secretBytes = <int>[
+  0x6f,
+  0x70,
+  0x65,
+  0x6e,
+  0x63,
+  0x6f,
+  0x64,
+  0x65,
+  0x3a,
+  0x73,
+  0x65,
+  0x63,
+  0x72,
+  0x65,
+  0x74,
+];
 
 /// A `GET /api/model` payload entry as OpenCode Serve ships it.
 Map<String, dynamic> _modelInfo() => <String, dynamic>{
-      'id': 'claude-sonnet-4-5',
-      'providerID': 'anthropic',
-      'name': 'Claude Sonnet 4.5',
-      'capabilities': <String, dynamic>{'tools': true},
-      'limit': <String, dynamic>{'context': 200000},
-    };
+  'id': 'claude-sonnet-4-5',
+  'providerID': 'anthropic',
+  'name': 'Claude Sonnet 4.5',
+  'capabilities': <String, dynamic>{'tools': true},
+  'limit': <String, dynamic>{'context': 200000},
+};
 
 http.StreamedResponse _jsonResponse(Object body, {int status = 200}) =>
     http.StreamedResponse(
@@ -222,8 +237,9 @@ void main() {
     late Directory tempDir;
 
     setUp(() async {
-      tempDir =
-          await Directory.systemTemp.createTemp('zagents_opencode_wiring');
+      tempDir = await Directory.systemTemp.createTemp(
+        'zagents_opencode_wiring',
+      );
     });
 
     tearDown(() async {

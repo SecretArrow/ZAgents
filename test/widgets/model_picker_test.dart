@@ -24,6 +24,7 @@ class ScriptedModelCatalog implements ModelCatalogClient {
   Future<List<RemoteModel>> fetchModels({
     required String baseUrl,
     required String apiKey,
+    LlmEngine engine = LlmEngine.auto,
   }) async {
     callCount++;
     final Object? failure = error;

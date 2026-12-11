@@ -254,8 +254,7 @@ class ModelCatalogClient {
       final Object? limit = raw['limit'];
       final Object? capabilities = raw['capabilities'];
       final bool supportsTools =
-          capabilities is Map<String, dynamic> &&
-          capabilities['tools'] == true;
+          capabilities is Map<String, dynamic> && capabilities['tools'] == true;
 
       models.add(
         RemoteModel(

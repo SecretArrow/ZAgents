@@ -71,7 +71,7 @@ import 'wire_transports.dart';
 /// OPENCODE_PASSWORD the server was started with (401 → "wrong
 /// password" hint, permanent — the auto-retry logic never retries it).
 /// Network failures translate to "Could not connect to the OpenCode
-/// Serve server at <base>" and timeouts to a "request timeout."
+/// Serve server at `<base>`" and timeouts to a "request timeout."
 /// message — both phrasings are recognized by [isRetryableLlmError],
 /// so the existing auto-retry keeps classifying them retryable.
 
@@ -166,8 +166,9 @@ String flattenOpenCodePrompt(List<Map<String, dynamic>> messages) {
   final List<String> systemTexts = <String>[];
   final List<String> turns = <String>[];
   for (final Map<String, dynamic> message in messages) {
-    final String role =
-        (message['role']?.toString() ?? '').trim().toLowerCase();
+    final String role = (message['role']?.toString() ?? '')
+        .trim()
+        .toLowerCase();
     final String text = _stringifyContent(message['content']).trim();
     if (text.isEmpty) continue;
     if (role == 'system') {
@@ -290,7 +291,7 @@ class OpenCodeServeClient extends LlmClient {
     final String base = normalizeOpenCodeBase(config.baseUrl);
     final http.Client callClient = _clientForCall();
     final bool ownsClient = _injected == null;
-    if (cancelKey != null) registerLiveStream(cancelKey, callClient);
+    if (cancelKey != null) LlmClient.registerLiveStream(cancelKey, callClient);
     try {
       return await _runTurn(
         callClient: callClient,
@@ -301,7 +302,8 @@ class OpenCodeServeClient extends LlmClient {
         shouldAbort: shouldAbort,
       );
     } finally {
-      if (cancelKey != null) unregisterLiveStream(cancelKey, callClient);
+      if (cancelKey != null)
+        LlmClient.unregisterLiveStream(cancelKey, callClient);
       if (ownsClient) {
         try {
           callClient.close();

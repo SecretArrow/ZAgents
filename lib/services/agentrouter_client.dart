@@ -398,6 +398,20 @@ class AgentRouterLlmClient extends LlmClient {
           cancelKey: cancelKey,
           cacheKey: cacheKey,
         );
+      case LlmEngine.opencodeServe:
+        // Unreachable with the v1.55.0 di wiring (OpenCode Serve presets
+        // route to OpenCodeServeClient) — the switch must stay exhaustive,
+        // so an OpenCode engine reaching this client defers to the base
+        // transport, which throws the actionable "requires its dedicated
+        // transport" error instead of guessing a wire protocol.
+        return super.complete(
+          config: config,
+          messages: messages,
+          tools: tools,
+          onDelta: onDelta,
+          shouldAbort: shouldAbort,
+          cancelKey: cancelKey,
+        );
       case LlmEngine.auto:
         break;
     }
