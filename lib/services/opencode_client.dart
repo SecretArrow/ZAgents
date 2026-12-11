@@ -719,7 +719,7 @@ class OpenCodeServeClient extends LlmClient {
         sessionId: sessionId,
         body: <String, dynamic>{'text': flattenOpenCodePrompt(messages)},
       );
-      return _answerTurn(
+      return await _answerTurn(
         callClient: callClient,
         base: base,
         password: password,
@@ -793,7 +793,7 @@ class OpenCodeServeClient extends LlmClient {
       );
     }
     return _waitReadAnswer(
-      callClient,
+      callClient: callClient,
       base: base,
       password: password,
       sessionId: sessionId,

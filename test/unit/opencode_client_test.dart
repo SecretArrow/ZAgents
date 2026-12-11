@@ -98,19 +98,19 @@ Map<String, dynamic> _foreignDelta(String text) => _evt(
 /// stream outright (the transport must fall back to the long-poll
 /// path); [holdOpen] keeps the stream OPEN after the frames — a
 /// mid-turn silent or still-streaming connection no finite body can
-/// express.
+/// express. (A failing event endpoint is scripted as a plain
+/// `http.Response` with a 500 status instead.)
 class _SseStep {
-  _SseStep(this.frames, {this.status = 200, this.holdOpen = false});
+  _SseStep(this.frames, {this.holdOpen = false});
 
   final List<String> frames;
-  final int status;
   final bool holdOpen;
 
   http.StreamedResponse _response(http.BaseRequest request) {
     if (!holdOpen) {
       return http.StreamedResponse(
         http.ByteStream.fromBytes(utf8.encode(frames.join())),
-        status,
+        200,
         headers: <String, String>{'content-type': 'text/event-stream'},
         request: request,
       );
@@ -128,7 +128,7 @@ class _SseStep {
     );
     return http.StreamedResponse(
       controller.stream,
-      status,
+      200,
       headers: <String, String>{'content-type': 'text/event-stream'},
       request: request,
     );
@@ -152,7 +152,10 @@ class _ScriptedServer {
   final List<String> bodies = <String>[];
   int _index = 0;
 
-  Future<http.StreamedResponse> _handle(http.BaseRequest request) async {
+  Future<http.StreamedResponse> _handle(
+    http.BaseRequest request,
+    http.ByteStream bodyStream,
+  ) async {
     methods.add(request.method);
     urls.add(request.url.toString());
     headerSets.add(_lower(request.headers));
