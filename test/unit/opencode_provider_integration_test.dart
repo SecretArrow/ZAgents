@@ -137,10 +137,13 @@ void main() {
     test('cold-location quirk: empty first answer retried once', () async {
       final List<String> urls = <String>[];
       int calls = 0;
-      final String emptyBody = '{"data":[]}';
-      final String fullBody = jsonEncode(<String, dynamic>{
+      // Maps (NOT pre-encoded strings) — _jsonResponse does the encoding.
+      final Map<String, dynamic> emptyBody = <String, dynamic>{
+        'data': <dynamic>[],
+      };
+      final Map<String, dynamic> fullBody = <String, dynamic>{
         'data': <Map<String, dynamic>>[_modelInfo()],
-      });
+      };
       final ModelCatalogClient client = ModelCatalogClient(
         client: MockClient.streaming((request, bodyStream) async {
           urls.add(request.url.toString());

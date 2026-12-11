@@ -366,6 +366,9 @@ void main() {
     expect(find.byKey(const Key('provider-InferHub')), findsOneWidget);
 
     // Activating a provider copies its stored values into the connection.
+    // v1.55.0: OpenCode Serve leads the list, pushing Z.AI's card below the
+    // fold — scroll it into view before tapping.
+    await tester.ensureVisible(find.byKey(const Key('use-provider-Z.AI')));
     await tester.tap(find.byKey(const Key('use-provider-Z.AI')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -552,7 +555,9 @@ void main() {
     final ProviderContainer container = await openSettings(tester);
     await openProviders(tester);
 
-    // Activate Z.AI first.
+    // Activate Z.AI first (v1.55.0: OpenCode Serve leads the list, pushing
+    // Z.AI's card below the fold — scroll it into view first).
+    await tester.ensureVisible(find.byKey(const Key('use-provider-Z.AI')));
     await tester.tap(find.byKey(const Key('use-provider-Z.AI')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -563,7 +568,9 @@ void main() {
     // it before the next tap (the barrier would swallow it otherwise).
     await dismissAppMessage(tester);
 
-    // Edit the active provider's key through the editor.
+    // Edit the active provider's key through the editor (the card is below
+    // the fold since v1.55.0 — scroll it into view first).
+    await tester.ensureVisible(find.byKey(const Key('provider-Z.AI')));
     await tester.tap(find.byKey(const Key('provider-Z.AI')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -642,8 +649,9 @@ void main() {
       find.text('A provider with this name already exists.'),
       findsOneWidget,
     );
-    // Local AI joined the built-in preset list (v1.51.0): 10 presets.
-    expect(container.read(settingsProvider).presets.length, 10);
+    // Local AI joined the built-in preset list (v1.51.0) and OpenCode
+    // Serve leads it (v1.55.0): 11 presets.
+    expect(container.read(settingsProvider).presets.length, 11);
   });
 
   testWidgets('local AI tile sits directly below the cron jobs tile', (
