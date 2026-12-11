@@ -366,9 +366,17 @@ void main() {
     expect(find.byKey(const Key('provider-InferHub')), findsOneWidget);
 
     // Activating a provider copies its stored values into the connection.
-    // v1.55.0: OpenCode Serve leads the list, pushing Z.AI's card below the
-    // fold — scroll it into view before tapping.
+    // v1.55.0: OpenCode Serve leads the list, so Z.AI's card is the last
+    // visible one — its use button sits exactly on the viewport's bottom
+    // edge, where the pager row below it eats the tap. Scroll the card
+    // into view, then drag the list up so the button clears the edge.
     await tester.ensureVisible(find.byKey(const Key('use-provider-Z.AI')));
+    await tester.pump();
+    await tester.drag(
+      find.byKey(const Key('providers-list-page-0')),
+      const Offset(0, -96),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('use-provider-Z.AI')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -555,9 +563,16 @@ void main() {
     final ProviderContainer container = await openSettings(tester);
     await openProviders(tester);
 
-    // Activate Z.AI first (v1.55.0: OpenCode Serve leads the list, pushing
-    // Z.AI's card below the fold — scroll it into view first).
+    // Activate Z.AI first (v1.55.0: OpenCode Serve leads the list, so the
+    // Z.AI use button sits on the viewport's bottom edge where the pager
+    // row eats the tap — scroll in, then drag the list up to clear it).
     await tester.ensureVisible(find.byKey(const Key('use-provider-Z.AI')));
+    await tester.pump();
+    await tester.drag(
+      find.byKey(const Key('providers-list-page-0')),
+      const Offset(0, -96),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('use-provider-Z.AI')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
