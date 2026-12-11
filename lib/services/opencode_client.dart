@@ -302,8 +302,9 @@ class OpenCodeServeClient extends LlmClient {
         shouldAbort: shouldAbort,
       );
     } finally {
-      if (cancelKey != null)
+      if (cancelKey != null) {
         LlmClient.unregisterLiveStream(cancelKey, callClient);
+      }
       if (ownsClient) {
         try {
           callClient.close();
