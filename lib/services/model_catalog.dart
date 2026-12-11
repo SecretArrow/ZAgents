@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../models/models.dart';
 import 'agentrouter_client.dart';
+import 'opencode_client.dart';
 
 /// One model entry from a provider's `GET /models` catalog.
 class RemoteModel {
@@ -48,7 +50,9 @@ class ModelCatalogException implements Exception {
 
 /// Fetches the model catalog from any OpenAI-compatible provider
 /// (`GET {baseUrl}/models`): OpenRouter, InferHub, Z.AI, OpenAI, DeepSeek,
-/// Groq, ...
+/// Groq, ... OpenCode Serve (v1.55.0) is the exception — its catalog comes
+/// from its own session API (`GET {base}/api/model`), never OpenAI /models,
+/// and is routed by the [LlmEngine.opencodeServe] engine flag.
 ///
 /// Parsing is deliberately defensive: providers ship different enrichment
 /// fields on top of the plain OpenAI shape, and unknown shapes must degrade
@@ -61,7 +65,14 @@ class ModelCatalogClient {
   Future<List<RemoteModel>> fetchModels({
     required String baseUrl,
     required String apiKey,
+
+    /// v1.55.0 — wire protocol of the provider: OpenCode Serve catalogs
+    /// come from its own API (`GET /api/model`), not OpenAI /models.
+    LlmEngine engine = LlmEngine.auto,
   }) async {
+    if (engine == LlmEngine.opencodeServe) {
+      return _fetchOpenCodeModels(baseUrl, apiKey);
+    }
     final Uri url = Uri.parse(
       '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/models',
     );
@@ -145,6 +156,119 @@ class ModelCatalogClient {
       }
     }
     return parseCatalog(body);
+  }
+
+  /// v1.55.0 — OpenCode Serve catalog: `GET {base}/api/model` with Basic
+  /// auth (user 'opencode', password = OPENCODE_PASSWORD on the server).
+  /// The payload is `{'location': {...}, 'data': [Model.Info, ...]}` where
+  /// each Model.Info carries `id`, `providerID`, `name`, optional
+  /// `capabilities.tools` and `limit.context`; ids are stored in the JOINED
+  /// `providerID/id` form (the opencode model refs split them apart again
+  /// later — [tryParseOpenCodeModelRef]).
+  ///
+  /// Known quirk (verified live): a cold location may answer `data: []` on
+  /// the FIRST call — retry ONCE (~1s delay) before giving up.
+  Future<List<RemoteModel>> _fetchOpenCodeModels(
+    String baseUrl,
+    String apiKey,
+  ) async {
+    final String base = baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final Uri url = Uri.parse('$base/api/model');
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      // A request can only be SENT once — rebuild it for the retry.
+      final http.Request request = http.Request('GET', url)
+        ..headers['Accept'] = 'application/json'
+        ..headers['Authorization'] = openCodeBasicAuthHeader(apiKey.trim());
+
+      final http.StreamedResponse response;
+      try {
+        response = await _client.send(request).timeout(_timeout);
+      } on TimeoutException {
+        throw ModelCatalogException('Request timed out.');
+      } catch (e) {
+        throw ModelCatalogException(
+          'Could not reach the OpenCode Serve server at ${url.host} — '
+          'check the URL.',
+        );
+      }
+
+      final String body = await response.stream.bytesToString();
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw ModelCatalogException(
+          'OpenCode Serve: wrong password (OPENCODE_PASSWORD on the server).',
+          statusCode: response.statusCode,
+        );
+      }
+      if (response.statusCode != 200) {
+        throw ModelCatalogException(
+          'HTTP ${response.statusCode}: ${_truncate(body)}',
+          statusCode: response.statusCode,
+        );
+      }
+
+      final List<RemoteModel> models = _parseOpenCodeCatalog(body);
+      if (models.isNotEmpty) return models;
+      // Cold location: the first call can answer `data: []` — wait a
+      // beat and try exactly ONE more time before giving up.
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+    }
+    return const <RemoteModel>[];
+  }
+
+  /// Parses a `GET /api/model` payload. Tolerant, repo parsing style:
+  /// non-map rows are skipped, missing providerID degrades to the bare id,
+  /// missing name/limit/capabilities degrade to defaults — never a crash.
+  static List<RemoteModel> _parseOpenCodeCatalog(String body) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(body);
+    } catch (e) {
+      throw ModelCatalogException('Malformed JSON: $e');
+    }
+    Object? rawData;
+    if (decoded is Map<String, dynamic>) {
+      rawData = decoded['data'];
+    }
+    if (rawData is! List) {
+      throw ModelCatalogException('Unexpected catalog format.');
+    }
+
+    final List<RemoteModel> models = <RemoteModel>[];
+    for (final Object? raw in rawData) {
+      if (raw is! Map<String, dynamic>) continue;
+      final String id = raw['id']?.toString().trim() ?? '';
+      if (id.isEmpty) continue;
+      final String providerId = raw['providerID']?.toString().trim() ?? '';
+      // Stored ids keep the joined 'providerID/id' form; a missing
+      // providerID is tolerated as the bare id.
+      final String joinedId = providerId.isEmpty ? id : '$providerId/$id';
+
+      final Object? rawName = raw['name'];
+      final String name = (rawName is String && rawName.trim().isNotEmpty)
+          ? rawName.trim()
+          : joinedId;
+
+      final Object? limit = raw['limit'];
+      final Object? capabilities = raw['capabilities'];
+      final bool supportsTools =
+          capabilities is Map<String, dynamic> &&
+          capabilities['tools'] == true;
+
+      models.add(
+        RemoteModel(
+          id: joinedId,
+          name: name,
+          contextLength: limit is Map<String, dynamic>
+              ? _asInt(limit['context'])
+              : null,
+          supportsTools: supportsTools,
+        ),
+      );
+    }
+    return models;
   }
 
   /// Parses a catalog payload. Kept public for tests. Signature must stay

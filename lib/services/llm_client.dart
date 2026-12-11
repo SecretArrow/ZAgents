@@ -223,6 +223,11 @@ class LlmClient {
   /// OpenAI Responses API on `{base}/responses`, `openai`/`auto` keep the
   /// Chat Completions transport below (auto additionally retries once
   /// through Responses when the provider's own 400 names `/v1/responses`).
+  ///
+  /// v1.55.0: `opencodeServe` never legitimately reaches this switch —
+  /// di.dart picks the dedicated OpenCodeServeClient transport for it; the
+  /// defensive branch below just refuses loudly if the wiring ever loses
+  /// that guarantee.
   Future<AssistantTurn> complete({
     required LlmConfig config,
     required List<Map<String, dynamic>> messages,
@@ -252,6 +257,15 @@ class LlmClient {
           onDelta,
           shouldAbort,
           cancelKey,
+        );
+      case LlmEngine.opencodeServe:
+        // The real session-protocol transport is selected per provider in
+        // di.dart (llmClientProvider → OpenCodeServeClient); landing here
+        // means that wiring broke — no base-URL-shaped transport can
+        // speak OpenCode's session API.
+        throw LlmException(
+          'OpenCode Serve requires its dedicated transport '
+          '(OpenCodeServeClient) — check the di wiring.',
         );
       case LlmEngine.auto:
       case LlmEngine.openai:

@@ -69,6 +69,11 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
     return host != null && isAgentRouterHost(host);
   }
 
+  /// OpenCode Serve engine active: the credential is the daemon password
+  /// and the URL targets the local opencode serve endpoint, so the editor
+  /// swaps the generic API-key / URL hints for the OpenCode ones.
+  bool get _isOpenCodeServe => _engine == LlmEngine.opencodeServe;
+
   @override
   void initState() {
     super.initState();
@@ -91,6 +96,22 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
     _apiKey.dispose();
     _model.dispose();
     super.dispose();
+  }
+
+  /// Known-provider prefill: typing a name that ships in [providerPresets]
+  /// fills the base URL while it is still empty (never one the user already
+  /// typed), and a name with a default engine in [providerDefaultEngines]
+  /// pins that engine — a freshly named "OpenCode Serve" preset therefore
+  /// speaks opencodeServe immediately, without touching the dropdown.
+  void _onNameChanged(String value) {
+    final String name = value.trim();
+    final String? knownUrl = providerPresets[name];
+    final bool emptyUrl = _baseUrl.text.trim().isEmpty;
+    if (knownUrl != null && knownUrl.isNotEmpty && emptyUrl) {
+      _baseUrl.text = knownUrl;
+    }
+    _engine = providerDefaultEngines[name] ?? _engine;
+    setState(() {});
   }
 
   /// v1.49.6: centered message dialog instead of a SnackBar — the editor
@@ -212,6 +233,7 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
           .fetchModels(
             baseUrl: _baseUrl.text.trim(),
             apiKey: _apiKey.text.trim(),
+            engine: _engine,
           );
     } catch (e) {
       if (mounted) {
@@ -330,7 +352,10 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
                   TextField(
                     key: const Key('editor-name-field'),
                     controller: _name,
-                    onChanged: (_) => setState(() {}),
+                    // Typing a known provider name pre-fills the URL (when
+                    // still empty) and pins its default engine — see
+                    // [_onNameChanged].
+                    onChanged: _onNameChanged,
                     decoration: InputDecoration(
                       labelText: strings.presetNameLabel,
                       hintText: 'My provider',
@@ -344,7 +369,11 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       labelText: strings.baseUrlLabel,
-                      hintText: 'https://openrouter.ai/api/v1',
+                      // OpenCode Serve: the URL targets the local opencode
+                      // daemon, not a cloud /v1 endpoint — swap the hint.
+                      hintText: _isOpenCodeServe
+                          ? strings.opencodeBaseUrlHint
+                          : 'https://openrouter.ai/api/v1',
                     ),
                   ),
                   // AgentRouter speaks the Anthropic Messages protocol with
@@ -380,7 +409,12 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
                     obscureText: _obscureKey,
                     decoration: InputDecoration(
                       labelText: strings.apiKeyLabel,
-                      helperText: strings.apiKeyStoredLocally,
+                      // OpenCode Serve authenticates with the daemon's
+                      // password (often unset for local use) — show the
+                      // password hint instead of the generic note.
+                      helperText: _isOpenCodeServe
+                          ? strings.opencodePasswordHint
+                          : strings.apiKeyStoredLocally,
                       helperMaxLines: 3,
                       suffixIcon: IconButton(
                         icon: Icon(
@@ -405,30 +439,39 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
                   const SizedBox(height: 12),
                   // v1.49.4 — per-provider wire protocol: Anthropic
                   // Messages / OpenAI Chat Completions / OpenAI Responses
-                  // / Auto (per-model routing + one-shot fallbacks).
-                  // Placed BELOW the key-save button so the existing
-                  // editor layout (and every test that taps it) keeps its
-                  // exact geometry.
-                  DropdownButtonFormField<LlmEngine>(
-                    key: const Key('editor-engine-dropdown'),
-                    initialValue: _engine,
-                    decoration: InputDecoration(
-                      labelText: strings.settingsEngineLabel,
-                      helperText: strings.engineHint,
-                      helperMaxLines: 5,
-                    ),
-                    items: <DropdownMenuItem<LlmEngine>>[
-                      for (final LlmEngine e in LlmEngine.values)
-                        DropdownMenuItem<LlmEngine>(
-                          value: e,
-                          child: Text(
-                            _engineLabel(e, strings),
-                            overflow: TextOverflow.ellipsis,
+                  // / OpenCode Serve / Auto (per-model routing + one-shot
+                  // fallbacks). Placed BELOW the key-save button so the
+                  // existing editor layout (and every test that taps it)
+                  // keeps its exact geometry.
+                  // The engine can also be pinned programmatically (known
+                  // provider names — see _onNameChanged). FormField reads
+                  // initialValue only when its State is first created, so
+                  // the ValueKey below remounts the dropdown whenever
+                  // _engine changes outside its own onChanged, keeping the
+                  // displayed selection in sync.
+                  KeyedSubtree(
+                    key: ValueKey<LlmEngine>(_engine),
+                    child: DropdownButtonFormField<LlmEngine>(
+                      key: const Key('editor-engine-dropdown'),
+                      initialValue: _engine,
+                      decoration: InputDecoration(
+                        labelText: strings.settingsEngineLabel,
+                        helperText: strings.engineHint,
+                        helperMaxLines: 5,
+                      ),
+                      items: <DropdownMenuItem<LlmEngine>>[
+                        for (final LlmEngine e in LlmEngine.values)
+                          DropdownMenuItem<LlmEngine>(
+                            value: e,
+                            child: Text(
+                              _engineLabel(e, strings),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                        ),
-                    ],
-                    onChanged: (LlmEngine? value) =>
-                        setState(() => _engine = value ?? LlmEngine.auto),
+                      ],
+                      onChanged: (LlmEngine? value) =>
+                          setState(() => _engine = value ?? LlmEngine.auto),
+                    ),
                   ),
                   if (_validationError != null) ...<Widget>[
                     const SizedBox(height: 8),
@@ -525,6 +568,8 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
         return strings.engineOpenai;
       case LlmEngine.openaiResponses:
         return strings.engineOpenaiResponses;
+      case LlmEngine.opencodeServe:
+        return strings.engineOpenCodeServe;
     }
   }
 

@@ -148,9 +148,15 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
       _errorMessage = null;
       if (_hasApiKey) {
         final AppSettings settings = ref.read(settingsProvider);
+        // The active provider's engine picks the catalog transport
+        // (OpenCode Serve lists its models from its own API).
         _catalogFuture = ref
             .read(modelCatalogProvider)
-            .fetchModels(baseUrl: settings.baseUrl, apiKey: settings.apiKey)
+            .fetchModels(
+              baseUrl: settings.baseUrl,
+              apiKey: settings.apiKey,
+              engine: settings.engine,
+            )
             .then<List<RemoteModel>>(
               (List<RemoteModel> models) {
                 _persistCache(models);

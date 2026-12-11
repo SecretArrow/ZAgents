@@ -6,7 +6,9 @@
 **ZAgents** adalah aplikasi Android (Flutter) bergaya **agent mode chat.z.ai** —
 chat AI dengan kemampuan **otomasi browser tersemat** (buka halaman, klik, ketik,
 scroll, screenshot) dan **kelola file**, mendukung **custom provider**
-OpenAI-compatible: **OpenRouter, InferHub, Z.AI, OpenAI, DeepSeek, Groq, dan lainnya**.
+OpenAI-compatible: **OpenRouter, InferHub, Z.AI, OpenAI, DeepSeek, Groq, dan lainnya** —
+sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
+[opencode](https://opencode.ai) (`opencode serve`).
 
 ## ✨ Fitur
 
@@ -26,7 +28,8 @@ OpenAI-compatible: **OpenRouter, InferHub, Z.AI, OpenAI, DeepSeek, Groq, dan lai
   | `node_install` / `node_remove` | Tambah/hapus package npm sesuai kebutuhan agent |
 - **Custom provider** — kelola provider lewat layar **Providers** penuh
   (bukan modal): setiap provider menyimpan **base URL + API key + model sendiri**
-  (preset tersedia: OpenRouter, **InferHub** `sk-airo-…`, Z.AI, OpenAI, DeepSeek,
+  (preset tersedia: **OpenCode Serve** `http://127.0.0.1:4096` di posisi pertama,
+  OpenRouter, **InferHub** `sk-airo-…`, Z.AI, OpenAI, DeepSeek,
   Groq, atau Custom), lengkap dengan:
   - 💾 **tombol Save API key per provider** (tersimpan seketi tanpa keluar layar),
   - ☁️ **tombol Fetch models** — ambil daftar model yang benar-benar tersedia
@@ -34,6 +37,15 @@ OpenAI-compatible: **OpenRouter, InferHub, Z.AI, OpenAI, DeepSeek, Groq, dan lai
   - ✅ validasi (nama wajib, URL wajib, nama ganda ditolak) + hapus provider
     dengan konfirmasi, aktifkan provider satu ketukan (⚡),
   - migrasi otomatis dari key lama.
+  - 🆕 **OpenCode Serve (v1.55.0)** — [opencode](https://opencode.ai) punya mode
+    headless: jalankan **`opencode serve`** di komputer (default
+    `http://127.0.0.1:4096`; set `OPENCODE_PASSWORD`) lalu isi **URL + password**
+    di preset OpenCode Serve (field API key = password tsb, Basic auth user
+    `opencode`) — daftar model diambil **live** dari `GET /api/model`
+    (id `providerID/modelID`). Tiap giliran chat = satu session server: prompt
+    dikirim → agent OpenCode berjalan dengan tools-nya sendiri di sisi server →
+    jawaban final dibaca; tombol **Stop** meng-interrupt run, dan session
+    selalu dihapus setelahnya.
 - **Katalog model live** — pemilih model selalu terikat ke **provider yang
   di-set default di Settings** (nama provider + host tampil di header) dan
   mengambil daftar langsung dari `GET {baseUrl}/models`, lengkap dengan:

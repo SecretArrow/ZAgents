@@ -43,6 +43,7 @@ import 'services/module_registry.dart';
 import 'services/module_remote.dart';
 import 'services/module_runtime.dart';
 import 'services/npm_service.dart';
+import 'services/opencode_client.dart';
 import 'services/prompt_repository.dart';
 import 'services/session_export.dart';
 import 'services/script_fetch_proxy.dart';
@@ -151,12 +152,24 @@ final documentsDirProvider = Provider<DocumentsDirResolver>(
   (ref) => getApplicationDocumentsDirectory,
 );
 
-/// v1.49.3 — the AgentRouter-aware transport serves EVERY provider: hosts
+/// v1.49.3 — the AgentRouter-aware transport serves every provider: hosts
 /// outside agentrouter.org (and subdomains) flow through the base
 /// OpenAI-compatible transport unchanged, while agentrouter hosts get the
 /// room-browser-proven per-model protocol routing, the required claude-cli
 /// User-Agent, dual-auth headers, and WAF/invalid-key actionable errors.
-final llmClientProvider = Provider<LlmClient>((ref) => AgentRouterLlmClient());
+///
+/// v1.55.0 — the transport is chosen per active provider engine: when the
+/// active preset speaks OpenCode Serve it gets its dedicated session-protocol
+/// transport instead. Riverpod rebuilds the client when the user switches
+/// providers, so every consumer (chat, composer, polisher, subagents)
+/// transparently speaks OpenCode's session protocol when OpenCode Serve is
+/// active.
+final llmClientProvider = Provider<LlmClient>((ref) {
+  final AppSettings settings = ref.watch(settingsProvider);
+  return settings.engine == LlmEngine.opencodeServe
+      ? OpenCodeServeClient()
+      : AgentRouterLlmClient();
+});
 
 final modelCatalogProvider = Provider<ModelCatalogClient>(
   (ref) => ModelCatalogClient(),

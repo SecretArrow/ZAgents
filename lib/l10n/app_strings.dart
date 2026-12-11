@@ -189,6 +189,9 @@ abstract class AppStrings {
   String get engineAnthropic;
   String get engineOpenai;
   String get engineOpenaiResponses;
+  String get engineOpenCodeServe;
+  String get opencodePasswordHint;
+  String get opencodeBaseUrlHint;
   String get engineHint;
 
   // -- Home / chat -----------------------------------------------------
@@ -1175,6 +1178,18 @@ class AppStringsEn implements AppStrings {
 
   @override
   String get engineOpenaiResponses => 'OpenAI Responses';
+
+  @override
+  String get engineOpenCodeServe => 'OpenCode Serve';
+
+  @override
+  String get opencodePasswordHint =>
+      'OpenCode server password (set OPENCODE_PASSWORD where `opencode '
+      'serve` runs)';
+
+  @override
+  String get opencodeBaseUrlHint =>
+      'http://<host>:<port> — default http://127.0.0.1:4096';
 
   @override
   String get engineHint =>
@@ -3039,6 +3054,18 @@ class AppStringsId implements AppStrings {
 
   @override
   String get engineOpenaiResponses => 'OpenAI Responses';
+
+  @override
+  String get engineOpenCodeServe => 'OpenCode Serve';
+
+  @override
+  String get opencodePasswordHint =>
+      'Password server OpenCode (set OPENCODE_PASSWORD di tempat `opencode '
+      'serve` berjalan)';
+
+  @override
+  String get opencodeBaseUrlHint =>
+      'http://<host>:<port> — standar http://127.0.0.1:4096';
 
   @override
   String get engineHint =>

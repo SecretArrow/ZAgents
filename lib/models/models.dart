@@ -726,6 +726,12 @@ enum LlmEngine {
   /// OpenAI Responses API (POST `{base}/responses`) — required by models
   /// like gpt-6.1-sol that reject Chat Completions.
   openaiResponses,
+
+  /// OpenCode Serve session protocol (opencode serve headless server, v2
+  /// API: POST /api/session → /prompt → experimental/wait → read
+  /// /message; Basic auth user 'opencode'). Driven by the OpenCodeServeClient
+  /// transport.
+  opencodeServe,
 }
 
 /// Parses a persisted [LlmEngine] name; unknown/legacy values degrade to
@@ -738,6 +744,8 @@ LlmEngine llmEngineFromName(String? name) {
       return LlmEngine.openai;
     case 'openaiResponses':
       return LlmEngine.openaiResponses;
+    case 'opencodeServe':
+      return LlmEngine.opencodeServe;
     default:
       return LlmEngine.auto;
   }
@@ -1356,9 +1364,18 @@ class AppSettings {
   }
 
   /// Seeds the built-in preset list (all with empty keys).
+  ///
+  /// v1.55.0 — presets listed in [providerDefaultEngines] are seeded with
+  /// their pinned engine (OpenCode Serve speaks the session protocol from
+  /// the very first call, before any fetch ever happens).
   static List<ProviderPreset> _defaultPresets() => <ProviderPreset>[
     for (final MapEntry<String, String> e in providerPresets.entries)
-      ProviderPreset(id: newId(), name: e.key, baseUrl: e.value),
+      ProviderPreset(
+        id: newId(),
+        name: e.key,
+        baseUrl: e.value,
+        engine: providerDefaultEngines[e.key] ?? LlmEngine.auto,
+      ),
   ];
 }
 
@@ -1378,7 +1395,15 @@ class AppSettings {
 /// purpose — users pick the alias of whichever local model is actually
 /// running (Server tab → “Use in chat” writes it here), so the built-in
 /// preset count becomes 10.
+///
+/// OpenCode Serve (v1.55.0) is the `opencode serve` headless HTTP server
+/// (default port 4096): the preset ships http://127.0.0.1:4096, the
+/// "API key" field holds the password the server was started with
+/// (OPENCODE_PASSWORD on the server, Basic auth user 'opencode'), and the
+/// model list is fetched LIVE from GET /api/model — never pre-filled.
+/// It must stay the FIRST entry so it tops the provider picker.
 const Map<String, String> providerPresets = <String, String>{
+  'OpenCode Serve': 'http://127.0.0.1:4096',
   'OpenRouter': 'https://openrouter.ai/api/v1',
   'InferHub': 'https://api.inferhub.dev/v1',
   'Z.AI': 'https://api.z.ai/api/paas/v4',
@@ -1403,6 +1428,10 @@ const Map<String, String> providerPresets = <String, String>{
 /// Manage Server tab, not pre-fillable with a static default. The preset
 /// therefore ships with an empty model instead.
 const Map<String, String?> providerDefaultModels = <String, String?>{
+  // OpenCode Serve (v1.55.0): catalog comes from its own GET /api/model
+  // (session API) and is fetched live, like InferHub — nothing is
+  // pre-filled.
+  'OpenCode Serve': null,
   'OpenRouter': 'z-ai/glm-4.6',
   'InferHub': null,
   'Z.AI': 'glm-4.6',
@@ -1419,6 +1448,15 @@ const Map<String, String?> providerDefaultModels = <String, String?>{
   'DeepSeek': 'deepseek-chat',
   'Groq': 'llama-3.3-70b-versatile',
   'Custom': null,
+};
+
+/// v1.55.0 — presets whose wire protocol is NOT [LlmEngine.auto]: they
+/// speak a custom session-based API, so the engine has to be pinned the
+/// moment the preset exists. Consulted when seeding default presets and
+/// when the picker picks a known provider name, so a freshly chosen
+/// OpenCode Serve preset speaks the right engine on the very first call.
+const Map<String, LlmEngine> providerDefaultEngines = <String, LlmEngine>{
+  'OpenCode Serve': LlmEngine.opencodeServe,
 };
 
 /// Model suggestions (OpenRouter-style slugs) used as offline fallback when

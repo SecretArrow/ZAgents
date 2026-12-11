@@ -293,6 +293,18 @@ class AppStringsEs implements AppStrings {
   String get engineOpenaiResponses => 'OpenAI Responses';
 
   @override
+  String get engineOpenCodeServe => 'OpenCode Serve';
+
+  @override
+  String get opencodePasswordHint =>
+      'Contraseña del servidor OpenCode (define OPENCODE_PASSWORD donde '
+      'corre `opencode serve`)';
+
+  @override
+  String get opencodeBaseUrlHint =>
+      'http://<host>:<puerto> — por defecto http://127.0.0.1:4096';
+
+  @override
   String get engineHint =>
       'Protocolo usado para contactar este proveedor. Automático elige '
       'por modelo (Claude → Anthropic Messages, el resto → OpenAI Chat '
