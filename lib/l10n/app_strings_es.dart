@@ -2029,4 +2029,83 @@ class AppStringsEs implements AppStrings {
   @override
   String get opencodeTasksEmpty =>
       'Aún no hay tareas — toca Nueva tarea para delegar un objetivo.';
+
+  // -- Voice settings screen (v1.58.0) ---------------------------------
+  @override
+  String get voiceSettingsTitle => 'Ajustes de voz';
+  @override
+  String get voiceAutoDetectLabel => 'Detectar idioma automáticamente';
+  @override
+  String get voiceAutoDetectHint =>
+      'Detecta el idioma hablado a partir de la primera frase';
+  @override
+  String get voiceResponseLanguageLabel => 'Idioma de respuesta';
+  @override
+  String get voiceResponseAuto => 'Automático — seguir el idioma hablado';
+  @override
+  String get voicePickLanguageTitle => 'Elegir idioma';
+  @override
+  String get voiceLanguageSearchHint => 'Buscar idioma…';
+  @override
+  String get voiceTtsVoiceLabel => 'Voz';
+  @override
+  String get voiceTtsVoiceDefault => 'Voz predeterminada';
+  @override
+  String get voiceRateLabel => 'Velocidad de habla';
+  @override
+  String get voiceRateSlow => 'Lenta';
+  @override
+  String get voiceRateNormal => 'Normal';
+  @override
+  String get voiceRateFast => 'Rápida';
+  @override
+  String get voiceTranslationLabel => 'Traducción en vivo';
+  @override
+  String get voiceTranslationOff => 'Desactivada';
+  @override
+  String get voiceTranslationOnce => 'Una vez';
+  @override
+  String get voiceTranslationContinuous => 'Continua';
+  @override
+  String get voiceTestVoiceBtn => 'Probar voz';
+  @override
+  String get voiceNoTtsEngine =>
+      'No hay ningún motor de texto a voz instalado en el dispositivo';
+
+  // -- Voice call screen (v1.58.0) -------------------------------------
+  @override
+  String get voiceCallTitle => 'Llamada de voz';
+  @override
+  String get voiceCallListening => 'Escuchando…';
+  @override
+  String get voiceCallThinking => 'Pensando…';
+  @override
+  String get voiceCallSpeaking => 'Hablando…';
+  @override
+  String get voiceCallConnecting => 'Conectando…';
+  @override
+  String get voiceCallEnded => 'Llamada finalizada';
+  @override
+  String get voiceCallMicOff => 'Micrófono apagado';
+  @override
+  String get voiceCallTapToTalk => 'Toca para hablar';
+  @override
+  String voiceCallDetectedLanguage(String name) => 'Idioma detectado: $name';
+  @override
+  String voiceCallSpeakingIn(String name) => 'Hablando en $name';
+  @override
+  String voiceCallUnsupportedTts(String name) =>
+      'Ninguna de las voces instaladas puede hablar en $name';
+  @override
+  String get voiceCallPermissionDenied => 'Permiso de micrófono denegado';
+  @override
+  String get voiceCallHint =>
+      'Habla con libertad — el agente responde en voz alta';
+
+  // -- Chat voice-call entry (v1.58.0) ---------------------------------
+  @override
+  String get voiceEntryCall => 'Iniciar llamada de voz';
+  @override
+  String get voiceEntryCallHint =>
+      'Habla con el agente y escucha sus respuestas en voz alta';
 }

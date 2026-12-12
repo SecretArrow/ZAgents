@@ -20,6 +20,7 @@ import 'cron_jobs_screen.dart';
 import 'files_screen.dart';
 import 'help_screen.dart';
 import 'node_screen.dart';
+import 'voice_settings_screen.dart';
 import 'modules_screen.dart';
 import 'ollama_manage_screen.dart';
 import 'opencode_tasks_screen.dart';
@@ -479,6 +480,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: 16),
+
+              // -- Voice (v1.58.0) ------------------------------------------
+              // The multilingual voice-call settings: auto language
+              // detection, response language, TTS voice and rate,
+              // translation mode.
+              _card(
+                child: ListTile(
+                  key: const Key('voice-settings-tile'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.record_voice_over_outlined),
+                  title: Text(strings.voiceSettingsTitle),
+                  subtitle: Text(
+                    strings.voiceEntryCallHint,
+                    style: TextStyle(fontSize: 12, color: palette.muted),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const VoiceSettingsScreen(),
+                    ),
+                  ),
+                ),
+              ),
             ],
 
             // -- Agent -----------------------------------------------------

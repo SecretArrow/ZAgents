@@ -8,6 +8,7 @@ import '../../models/models.dart';
 import '../../services/agent_controller.dart'
     show ChatState, ConfirmationRequest, ModuleSetupRequest;
 import '../theme.dart';
+import 'voice_call_screen.dart';
 import '../widgets/agent_toggle.dart';
 import '../widgets/chat_body.dart';
 import '../widgets/chat_drawer.dart';
@@ -188,6 +189,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           actions: <Widget>[
             const AgentModeToggle(),
             if (showLanguageMenu) const _LanguageMenu(),
+            // v1.58.0 — the multilingual voice call entry: one tap opens
+            // the full-screen call (mic, live detection, spoken replies).
+            // Hidden below 360dp: the app bar's action row is exactly full
+            // at that width and the call surface is pointless on a tiny
+            // layout anyway (layout_safety_test pins this).
+            if (MediaQuery.widthOf(context) >= 360)
+              IconButton(
+                key: const Key('voice-call-entry'),
+                icon: const Icon(Icons.phone_in_talk_outlined),
+                tooltip: strings.voiceEntryCall,
+                onPressed: () => VoiceCallScreen.open(context),
+              ),
             IconButton(
               icon: const Icon(Icons.settings_outlined),
               tooltip: strings.settings,

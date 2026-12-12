@@ -1042,6 +1042,12 @@ class AppSettings {
     this.uaAndroidId = 1,
     // v1.57.0 — OpenCode Serve execution mode (chat-side delegation).
     this.opencodeExecutionMode = false,
+    // v1.58.0 — multilingual voice call system (voice_* services).
+    this.voiceResponseLanguage = 'auto',
+    this.voiceAutoDetect = true,
+    this.voiceTtsVoice = '',
+    this.voiceSpeechRate = 0.5,
+    this.voiceTranslationMode = 'off',
     List<ProviderPreset>? presets,
   }) : presets = presets ?? _defaultPresets();
 
@@ -1155,6 +1161,29 @@ class AppSettings {
   /// of a plain streamed completion. OFF by default: plain chat behavior.
   final bool opencodeExecutionMode;
 
+  /// v1.58.0 — base language the agent answers in during voice calls:
+  /// 'auto' (default) follows the detected spoken language, otherwise a
+  /// base code from the voice language registry (e.g. 'id').
+  final String voiceResponseLanguage;
+
+  /// v1.58.0 — when true (default) each turn's spoken language is
+  /// auto-detected from the transcript instead of trusting one fixed
+  /// locale picked at the start of the call.
+  final bool voiceAutoDetect;
+
+  /// v1.58.0 — engine voice name used for TTS; '' (default) lets the
+  /// engine choose the voice matching the response language.
+  final String voiceTtsVoice;
+
+  /// v1.58.0 — TTS speech rate, 0.5 (natural pace) by default. Stored as
+  /// given; consumers clamp to the 0.1..2.0 range when they use it.
+  final double voiceSpeechRate;
+
+  /// v1.58.0 — live translation of the spoken conversation: 'off'
+  /// (default), 'once' (translate the last turn) or 'continuous' (every
+  /// turn).
+  final String voiceTranslationMode;
+
   /// Provider presets, each with its own API key. The active connection is
   /// still [providerName]/[baseUrl]/[apiKey]/[model]; switching a preset
   /// copies its values into the active fields.
@@ -1196,6 +1225,11 @@ class AppSettings {
     int? uaDesktopId,
     int? uaAndroidId,
     bool? opencodeExecutionMode,
+    String? voiceResponseLanguage,
+    bool? voiceAutoDetect,
+    String? voiceTtsVoice,
+    double? voiceSpeechRate,
+    String? voiceTranslationMode,
     List<ProviderPreset>? presets,
   }) => AppSettings(
     providerName: providerName ?? this.providerName,
@@ -1227,6 +1261,11 @@ class AppSettings {
     uaDesktopId: uaDesktopId ?? this.uaDesktopId,
     uaAndroidId: uaAndroidId ?? this.uaAndroidId,
     opencodeExecutionMode: opencodeExecutionMode ?? this.opencodeExecutionMode,
+    voiceResponseLanguage: voiceResponseLanguage ?? this.voiceResponseLanguage,
+    voiceAutoDetect: voiceAutoDetect ?? this.voiceAutoDetect,
+    voiceTtsVoice: voiceTtsVoice ?? this.voiceTtsVoice,
+    voiceSpeechRate: voiceSpeechRate ?? this.voiceSpeechRate,
+    voiceTranslationMode: voiceTranslationMode ?? this.voiceTranslationMode,
     presets: presets ?? this.presets,
   );
 
@@ -1258,6 +1297,11 @@ class AppSettings {
     'uaDesktopId': uaDesktopId,
     'uaAndroidId': uaAndroidId,
     'opencodeExecutionMode': opencodeExecutionMode,
+    'voiceResponseLanguage': voiceResponseLanguage,
+    'voiceAutoDetect': voiceAutoDetect,
+    'voiceTtsVoice': voiceTtsVoice,
+    'voiceSpeechRate': voiceSpeechRate,
+    'voiceTranslationMode': voiceTranslationMode,
     'presets': presets.map((p) => p.toJson()).toList(),
   };
 
@@ -1294,6 +1338,13 @@ class AppSettings {
       uaDesktopId: json['uaDesktopId'] as int? ?? 1,
       uaAndroidId: json['uaAndroidId'] as int? ?? 1,
       opencodeExecutionMode: json['opencodeExecutionMode'] as bool? ?? false,
+      voiceResponseLanguage: json['voiceResponseLanguage'] as String? ?? 'auto',
+      voiceAutoDetect: json['voiceAutoDetect'] as bool? ?? true,
+      voiceTtsVoice: json['voiceTtsVoice'] as String? ?? '',
+      voiceSpeechRate: json['voiceSpeechRate'] is num
+          ? (json['voiceSpeechRate'] as num).toDouble()
+          : 0.5,
+      voiceTranslationMode: json['voiceTranslationMode'] as String? ?? 'off',
       presets: (json['presets'] as List<dynamic>?)
           ?.whereType<Map<String, dynamic>>()
           .map(ProviderPreset.fromJson)
@@ -1373,6 +1424,12 @@ class AppSettings {
       uaAndroidId: uaAndroidId,
       // v1.57.0 — forwarded per the RULE above.
       opencodeExecutionMode: opencodeExecutionMode,
+      // v1.58.0 — forwarded per the RULE above.
+      voiceResponseLanguage: voiceResponseLanguage,
+      voiceAutoDetect: voiceAutoDetect,
+      voiceTtsVoice: voiceTtsVoice,
+      voiceSpeechRate: voiceSpeechRate,
+      voiceTranslationMode: voiceTranslationMode,
       presets: merged,
     );
   }

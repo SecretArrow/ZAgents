@@ -49,6 +49,24 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
     di-reconcile ke sesi (`POST /api/session/{id}/model`); server kehilangan
     sesi (404) → sesi baru dibuat otomatis (self-heal); dan sesi server
     dihapus saat chat dihapus.
+  - **Multilingual real-time voice call system (v1.58.0)** — the app-bar
+    phone button opens a full-duplex voice call: speak in any of ~40
+    registered languages (id, en, ms, ja, ko, zh + yue, th, vi, fil, hi,
+    bn, ur, ar, es, fr, de, pt, it, nl, ru, uk, pl, tr, sv, nb, da, fi,
+    el, ro, cs, he, fa, sw, ta, te, ne, pa, si…); the language is
+    identified from each final transcript (script ranges + stopword
+    scoring) and only switches after two stable turns, code-switched
+    utterances (mixed id/en) are understood, and the reply is spoken in
+    the matched language. Explicit requests are honored ("speak English",
+    "gunakan bahasa Indonesia", "日本語で話してください。", "parle français"),
+    plus translation modes. With execution mode on, spoken objectives run
+    on the OpenCode Serve VM (VM-facing text stays English; the spoken
+    reply is in the user's language; approvals pause the call and resume
+    on a spoken approve/deny). Settings → Voice settings: auto-detect
+    toggle, response language, TTS voice + rate, translation mode. STT/TTS
+    ride the device's speech engines — languages are advertised only when
+    both engines actually report them; a dead engine degrades to
+    muted/typed use, never a crash.
   - **OpenCode Serve execution mode (v1.57.0)** — the connected server is
     now a real execution engine, not just a chat transport: an
     **"OpenCode execution mode" toggle** in Settings (shown only while the

@@ -4,6 +4,42 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.58.0 — the multilingual real-time voice call system
+
+Two-way voice calls in ~40 languages on the device's own STT/TTS engines,
+built provider-independent: a registry (`voice_languages.dart`) carries the
+language/locale tables; a transcript-driven detector + consensus
+(`voice_language_detector.dart`) identifies the spoken language and only
+switches after stable evidence (single foreign words never flip the call);
+a command parser (`voice_language_commands.dart`) honors explicit requests
+(speak English / gunakan bahasa Indonesia / 日本語で話してください /
+parle français) and translation modes; the reply language follows the
+user's turn language automatically or stays pinned per settings.
+
+- Voice call screen + controller (`voice_call_screen.dart`,
+  `voice_call_controller.dart`): mic -> live caption -> language detect ->
+  LLM/execution turn -> spoken reply in the matched language; barge-in
+  cuts TTS mid-utterance; language switches steer the mic locale without
+  restarting the call; conversation memory rides the normal chat config.
+- Multilingual OpenCode execution: with execution mode on, spoken
+  objectives run on the connected VM via `voice_opencode_bridge.dart` —
+  VM-facing instructions stay English, the user-facing reply is spoken in
+  the user's language, artifact paths preserved verbatim; consequential
+  actions pause the call and are resumed by a spoken approve/deny.
+- TTS (`voice_tts_service.dart`, flutter_tts) and STT
+  (`voice_stt_service.dart`, speech_to_text) wrappers intersect the
+  engine's reported languages with the registry — only verified pairs are
+  treated as supported; dead engines degrade to muted/typed modes, never
+  crash.
+- Voice settings screen: auto-detect toggle, response language picker
+  (~40 languages + Automatic), TTS voice/rate, translation mode, test
+  voice button; call entry from the app bar phone button.
+- Honest limitations, documented: language detection rides the FINAL
+  transcript (the STT plugin exposes no live language id); voice quality
+  depends on the device's installed STT/TTS engines; real-world
+  end-to-end voice testing (the spec's 18-scenario list) is manual — the
+  automated suite covers the state machine, channel plumbing and parsing.
+
 ## v1.57.0 — OpenCode Serve as a real execution engine
 
 The connected `opencode serve` instance stops being just a chat transport
