@@ -1040,6 +1040,8 @@ class AppSettings {
     this.uaMode = UaMode.auto,
     this.uaDesktopId = 1,
     this.uaAndroidId = 1,
+    // v1.57.0 — OpenCode Serve execution mode (chat-side delegation).
+    this.opencodeExecutionMode = false,
     List<ProviderPreset>? presets,
   }) : presets = presets ?? _defaultPresets();
 
@@ -1147,6 +1149,12 @@ class AppSettings {
   final int uaDesktopId;
   final int uaAndroidId;
 
+  /// v1.57.0 — when true AND the active engine is OpenCode Serve, a chat
+  /// message is delegated to the connected `opencode serve` VM for
+  /// autonomous multi-step execution (the OpenCode task runner) instead
+  /// of a plain streamed completion. OFF by default: plain chat behavior.
+  final bool opencodeExecutionMode;
+
   /// Provider presets, each with its own API key. The active connection is
   /// still [providerName]/[baseUrl]/[apiKey]/[model]; switching a preset
   /// copies its values into the active fields.
@@ -1187,6 +1195,7 @@ class AppSettings {
     UaMode? uaMode,
     int? uaDesktopId,
     int? uaAndroidId,
+    bool? opencodeExecutionMode,
     List<ProviderPreset>? presets,
   }) => AppSettings(
     providerName: providerName ?? this.providerName,
@@ -1217,6 +1226,7 @@ class AppSettings {
     uaMode: uaMode ?? this.uaMode,
     uaDesktopId: uaDesktopId ?? this.uaDesktopId,
     uaAndroidId: uaAndroidId ?? this.uaAndroidId,
+    opencodeExecutionMode: opencodeExecutionMode ?? this.opencodeExecutionMode,
     presets: presets ?? this.presets,
   );
 
@@ -1247,6 +1257,7 @@ class AppSettings {
     'uaMode': uaMode.name,
     'uaDesktopId': uaDesktopId,
     'uaAndroidId': uaAndroidId,
+    'opencodeExecutionMode': opencodeExecutionMode,
     'presets': presets.map((p) => p.toJson()).toList(),
   };
 
@@ -1282,6 +1293,7 @@ class AppSettings {
       uaMode: uaModeFromName(json['uaMode'] as String?),
       uaDesktopId: json['uaDesktopId'] as int? ?? 1,
       uaAndroidId: json['uaAndroidId'] as int? ?? 1,
+      opencodeExecutionMode: json['opencodeExecutionMode'] as bool? ?? false,
       presets: (json['presets'] as List<dynamic>?)
           ?.whereType<Map<String, dynamic>>()
           .map(ProviderPreset.fromJson)
@@ -1359,6 +1371,8 @@ class AppSettings {
       uaMode: uaMode,
       uaDesktopId: uaDesktopId,
       uaAndroidId: uaAndroidId,
+      // v1.57.0 — forwarded per the RULE above.
+      opencodeExecutionMode: opencodeExecutionMode,
       presets: merged,
     );
   }
@@ -1402,6 +1416,9 @@ class AppSettings {
 /// (OPENCODE_PASSWORD on the server, Basic auth user 'opencode'), and the
 /// model list is fetched LIVE from GET /api/model — never pre-filled.
 /// It must stay the FIRST entry so it tops the provider picker.
+/// Since v1.57.0 the preset also powers the execution engine (the
+/// OpenCode Tasks screen and chat execution mode run on this same
+/// server), and the password field doubles as the VM access credential.
 const Map<String, String> providerPresets = <String, String>{
   'OpenCode Serve': 'http://127.0.0.1:4096',
   'OpenRouter': 'https://openrouter.ai/api/v1',

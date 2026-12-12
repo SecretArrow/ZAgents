@@ -894,6 +894,68 @@ abstract class AppStrings {
   String get liveBrowserRefusalSetup;
   String get liveBrowserRefusalNotFound;
   String get liveBrowserRefusalGeneric;
+
+  // -- OpenCode Serve execution mode (v1.57.0) --------------------------
+  /// Settings toggle (shown only while the OpenCode Serve engine is the
+  /// active provider): title + subtitle of the execution-mode tile.
+  String get opencodeExecutionTitle;
+  String get opencodeExecutionSubtitle;
+
+  // -- OpenCode Tasks screen (v1.57.0) -----------------------------------
+  /// Tasks manager title (app bar) and the Settings tile that opens it.
+  String get opencodeTasksTitle;
+  String get opencodeTasksTileTitle;
+  String get opencodeTasksTileSubtitle;
+
+  /// Connection card: the online line (server version placeholder), the
+  /// offline line, the active-sessions count, the setup-required hint
+  /// and the Refresh tooltip.
+  String opencodeConnectionOk(String version);
+  String get opencodeConnectionOffline;
+  String opencodeActiveSessions(int count);
+  String get opencodeSetupRequired;
+  String get opencodeRefresh;
+
+  /// New-task dialog: title, the two field labels, the Create button
+  /// and its inline validation message.
+  String get opencodeNewTask;
+  String get opencodeObjectiveLabel;
+  String get opencodeMaxStepsLabel;
+  String get opencodeCreate;
+  String get opencodeNewTaskInvalid;
+
+  /// Card action tooltips: run, resume, stop, approve, deny, delete.
+  String get opencodeRun;
+  String get opencodeResume;
+  String get opencodeStop;
+  String get opencodeApprove;
+  String get opencodeDeny;
+  String get opencodeDelete;
+
+  /// Expanded card body: empty-journal hint, artifacts section title,
+  /// the save-artifact tooltip and the saved-to confirmation (path
+  /// placeholder).
+  String get opencodeLogsEmpty;
+  String get opencodeArtifactsSection;
+  String get opencodeSaveArtifact;
+  String opencodeSavedTo(String path);
+
+  /// One localized name per OpenCodeTaskStatus — status chips and the
+  /// finished-run snack share them.
+  String get opencodeStatusPending;
+  String get opencodeStatusRunning;
+  String get opencodeStatusAwaitingApproval;
+  String get opencodeStatusCompleted;
+  String get opencodeStatusBlocked;
+  String get opencodeStatusFailed;
+  String get opencodeStatusAborted;
+  String get opencodeStatusInterrupted;
+
+  /// The honest-limitation note under the connection card, the
+  /// no-model guard shown before a run, and the empty-list hint.
+  String get opencodeLimitationNote;
+  String get opencodeChooseModelFirst;
+  String get opencodeTasksEmpty;
 }
 
 /// English strings (default).
@@ -2769,6 +2831,91 @@ class AppStringsEn implements AppStrings {
   String get liveBrowserRefusalNotFound => 'That chat no longer exists.';
   @override
   String get liveBrowserRefusalGeneric => 'Could not send to the chat.';
+
+  // -- OpenCode Serve execution mode (v1.57.0) --------------------------
+  @override
+  String get opencodeExecutionTitle => 'OpenCode execution mode';
+  @override
+  String get opencodeExecutionSubtitle =>
+      'Send chat tasks to the connected opencode serve VM for autonomous '
+      'multi-step execution';
+
+  // -- OpenCode Tasks screen (v1.57.0) -----------------------------------
+  @override
+  String get opencodeTasksTitle => 'OpenCode Tasks';
+  @override
+  String get opencodeTasksTileTitle => 'OpenCode Tasks';
+  @override
+  String get opencodeTasksTileSubtitle =>
+      'Delegate objectives to the opencode serve VM';
+  @override
+  String opencodeConnectionOk(String version) => 'Connected · $version';
+  @override
+  String get opencodeConnectionOffline => 'Offline';
+  @override
+  String opencodeActiveSessions(int count) => 'Active sessions: $count';
+  @override
+  String get opencodeSetupRequired =>
+      'Set up the OpenCode Serve provider first — base URL and model live '
+      'in Providers.';
+  @override
+  String get opencodeRefresh => 'Refresh';
+  @override
+  String get opencodeNewTask => 'New task';
+  @override
+  String get opencodeObjectiveLabel => 'Objective';
+  @override
+  String get opencodeMaxStepsLabel => 'Max steps';
+  @override
+  String get opencodeCreate => 'Create';
+  @override
+  String get opencodeNewTaskInvalid =>
+      'Enter an objective; steps must be a number from 1 to 64.';
+  @override
+  String get opencodeRun => 'Run';
+  @override
+  String get opencodeResume => 'Resume';
+  @override
+  String get opencodeStop => 'Stop';
+  @override
+  String get opencodeApprove => 'Approve';
+  @override
+  String get opencodeDeny => 'Deny';
+  @override
+  String get opencodeDelete => 'Delete';
+  @override
+  String get opencodeLogsEmpty => 'No logs yet';
+  @override
+  String get opencodeArtifactsSection => 'Artifacts';
+  @override
+  String get opencodeSaveArtifact => 'Save artifact';
+  @override
+  String opencodeSavedTo(String path) => 'Saved to $path';
+  @override
+  String get opencodeStatusPending => 'Pending';
+  @override
+  String get opencodeStatusRunning => 'Running';
+  @override
+  String get opencodeStatusAwaitingApproval => 'Awaiting approval';
+  @override
+  String get opencodeStatusCompleted => 'Completed';
+  @override
+  String get opencodeStatusBlocked => 'Blocked';
+  @override
+  String get opencodeStatusFailed => 'Failed';
+  @override
+  String get opencodeStatusAborted => 'Aborted';
+  @override
+  String get opencodeStatusInterrupted => 'Interrupted';
+  @override
+  String get opencodeLimitationNote =>
+      'Tasks execute on the connected opencode serve instance and keep '
+      'running only while the app process is alive.';
+  @override
+  String get opencodeChooseModelFirst => 'Choose a model in Providers first';
+  @override
+  String get opencodeTasksEmpty =>
+      'No tasks yet — tap New task to delegate an objective.';
 }
 
 /// Bahasa Indonesia strings.
@@ -4670,4 +4817,90 @@ class AppStringsId implements AppStrings {
   String get liveBrowserRefusalNotFound => 'Chat itu sudah tidak ada.';
   @override
   String get liveBrowserRefusalGeneric => 'Tidak bisa mengirim ke chat.';
+
+  // -- OpenCode Serve execution mode (v1.57.0) --------------------------
+  @override
+  String get opencodeExecutionTitle => 'Mode eksekusi OpenCode';
+  @override
+  String get opencodeExecutionSubtitle =>
+      'Kirim tugas chat ke VM opencode serve yang tersambung untuk '
+      'dieksekusi otonom dalam banyak langkah';
+
+  // -- OpenCode Tasks screen (v1.57.0) -----------------------------------
+  @override
+  String get opencodeTasksTitle => 'Tugas OpenCode';
+  @override
+  String get opencodeTasksTileTitle => 'Tugas OpenCode';
+  @override
+  String get opencodeTasksTileSubtitle =>
+      'Delegasikan tujuan ke VM opencode serve';
+  @override
+  String opencodeConnectionOk(String version) => 'Terhubung · $version';
+  @override
+  String get opencodeConnectionOffline => 'Terputus';
+  @override
+  String opencodeActiveSessions(int count) => 'Sesi aktif: $count';
+  @override
+  String get opencodeSetupRequired =>
+      'Atur penyedia OpenCode Serve terlebih dahulu — URL dasar dan model '
+      'ada di Providers.';
+  @override
+  String get opencodeRefresh => 'Perbarui';
+  @override
+  String get opencodeNewTask => 'Tugas baru';
+  @override
+  String get opencodeObjectiveLabel => 'Tujuan';
+  @override
+  String get opencodeMaxStepsLabel => 'Maks langkah';
+  @override
+  String get opencodeCreate => 'Buat';
+  @override
+  String get opencodeNewTaskInvalid =>
+      'Isi tujuannya; langkah harus berupa angka 1 sampai 64.';
+  @override
+  String get opencodeRun => 'Jalankan';
+  @override
+  String get opencodeResume => 'Lanjutkan';
+  @override
+  String get opencodeStop => 'Hentikan';
+  @override
+  String get opencodeApprove => 'Setujui';
+  @override
+  String get opencodeDeny => 'Tolak';
+  @override
+  String get opencodeDelete => 'Hapus';
+  @override
+  String get opencodeLogsEmpty => 'Belum ada log';
+  @override
+  String get opencodeArtifactsSection => 'Artefak';
+  @override
+  String get opencodeSaveArtifact => 'Simpan artefak';
+  @override
+  String opencodeSavedTo(String path) => 'Disimpan di $path';
+  @override
+  String get opencodeStatusPending => 'Tertunda';
+  @override
+  String get opencodeStatusRunning => 'Berjalan';
+  @override
+  String get opencodeStatusAwaitingApproval => 'Menunggu persetujuan';
+  @override
+  String get opencodeStatusCompleted => 'Selesai';
+  @override
+  String get opencodeStatusBlocked => 'Terblokir';
+  @override
+  String get opencodeStatusFailed => 'Gagal';
+  @override
+  String get opencodeStatusAborted => 'Dibatalkan';
+  @override
+  String get opencodeStatusInterrupted => 'Terganggu';
+  @override
+  String get opencodeLimitationNote =>
+      'Tugas dieksekusi di instance opencode serve yang tersambung dan '
+      'hanya berjalan selama proses aplikasi masih hidup.';
+  @override
+  String get opencodeChooseModelFirst =>
+      'Pilih model di Providers terlebih dahulu';
+  @override
+  String get opencodeTasksEmpty =>
+      'Belum ada tugas — ketuk Tugas baru untuk mendelegasikan tujuan.';
 }

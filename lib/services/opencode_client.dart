@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../models/models.dart';
 import 'llm_client.dart';
 import 'opencode_session_registry.dart';
+import 'opencode_task_model.dart';
 import 'wire_transports.dart';
 
 /// OpenCode Serve transport — v1.56.0.
@@ -104,6 +105,24 @@ import 'wire_transports.dart';
 /// Likewise [LlmConfig.maxTokens] is not forwarded: the server-side
 /// agent manages its own budgets.
 ///
+/// ## Execution-mode API — v1.57.0
+///
+/// Task execution (ONE objective delegated to the server, MANY prompt
+/// iterations) rides the same machinery through a lower-level
+/// surface: [OpenCodeServeClient.ensureSession] resolves the session a
+/// task key owns — creating and registering it on a miss, a THROWAWAY
+/// unregistered session for a blank key; [OpenCodeServeClient.runTurn]
+/// prompts it and answers an [OpenCodeTurnOutcome]: the final text, the
+/// token usage and the tool-activity trail, live from the
+/// `session.tool.*` events (foreign sessions stay ignored, exactly
+/// like foreign text deltas) plus any `tool` parts the final assistant
+/// message carries that the bus never reported;
+/// [OpenCodeServeClient.interruptSession] and
+/// [OpenCodeServeClient.deleteSession] are the bare interrupt/delete
+/// requests the runner's stop and cleanup paths need. No 404 self-heal
+/// happens inside runTurn — the CALLER forgets the key, re-ensures and
+/// retries.
+///
 /// ## Delete-chat cleanup
 ///
 /// [forgetOpenCodeSession] unbinds a conversation key and DELETEs its
@@ -137,9 +156,11 @@ const String kOpenCodeSessionTitle = 'ZAgents';
 /// (`GET /api/event`). The endpoint takes the `types` filter as
 /// REPEATED query parameters — a single comma-joined value is invalid.
 /// `session.text.delta` is the live answer stream, the three
-/// `session.execution.*` outcomes end the run; the rest arrive as
-/// bookkeeping and are interpreted (or deliberately ignored) by the
-/// stream follower.
+/// `session.execution.*` outcomes end the run, and the
+/// `session.tool.*` family feeds the v1.57.0 tool-activity trail
+/// (execution turns — a chat turn parses them as bookkeeping only);
+/// the rest arrive as bookkeeping and are interpreted (or deliberately
+/// ignored) by the stream follower.
 const List<String> kOpenCodeEventTypes = <String>[
   'session.execution.started',
   'session.execution.succeeded',
@@ -149,6 +170,9 @@ const List<String> kOpenCodeEventTypes = <String>[
   'session.text.delta',
   'session.text.ended',
   'session.reasoning.delta',
+  'session.tool.input.started',
+  'session.tool.success',
+  'session.tool.failed',
   'session.status',
   'session.usage.updated',
 ];
@@ -220,6 +244,35 @@ OpenCodeModelRef? tryParseOpenCodeModelRef(String raw) {
     providerID: s.substring(0, slash),
     id: s.substring(slash + 1),
   );
+}
+
+/// v1.57.0 — live tool-activity tap [OpenCodeServeClient.runTurn]
+/// forwards each `session.tool.*` event through as it arrives on the
+/// event bus.
+typedef OpenCodeToolTap = void Function(OpenCodeToolActivity activity);
+
+/// v1.57.0 — one EXECUTION turn's outcome: the final assistant text
+/// (the same extraction [OpenCodeServeClient.complete] answers), the
+/// token usage of the final assistant message, and the tool-activity
+/// trail collected while the turn ran.
+class OpenCodeTurnOutcome {
+  const OpenCodeTurnOutcome({
+    required this.content,
+    this.usage,
+    this.toolActivities = const <OpenCodeToolActivity>[],
+  });
+
+  /// The turn's final assistant text.
+  final String content;
+
+  /// Token usage reported by the final assistant message, when the
+  /// server reported one.
+  final TokenUsage? usage;
+
+  /// Every tool execution observed during the turn — bus events in
+  /// arrival order, then any `tool` parts the final message carries
+  /// for tools the bus never reported (deduplicated by tool name).
+  final List<OpenCodeToolActivity> toolActivities;
 }
 
 /// Flattens the OpenAI-shaped [messages] into the ONE prompt text the
@@ -294,6 +347,26 @@ String _stringifyContent(Object? content) {
     return buffer.toString();
   }
   return content?.toString() ?? '';
+}
+
+/// First `{'type': 'text'}` part of a Tool.Content[] payload (the v2
+/// shape `session.tool.success` and the message tool parts carry —
+/// file parts are skipped): the short human summary a successful tool
+/// activity reports, whitespace-trimmed and capped at 120 characters.
+/// Null when the payload holds no usable text part. Pure.
+String? _firstToolTextPart(Object? content) {
+  const int kToolDetailCap = 120;
+  if (content is! List) return null;
+  for (final Object? part in content) {
+    if (part is! Map<String, dynamic>) continue;
+    if (part['type']?.toString() != 'text') continue;
+    final String text = (part['text']?.toString() ?? '').trim();
+    if (text.isEmpty) continue;
+    return text.length <= kToolDetailCap
+        ? text
+        : text.substring(0, kToolDetailCap);
+  }
+  return null;
 }
 
 /// v1.56.0 — best-effort cleanup when a chat is deleted: forget the
@@ -377,6 +450,11 @@ Future<void> forgetOpenCodeSession(
 ///    prompt, text parts concatenated) or surface the run failure;
 /// 5. clean up — the ephemeral session is deleted (always, from the
 ///    shared `finally`); the persistent session is left ALIVE.
+///
+/// v1.57.0 adds the execution-mode surface on the same machinery —
+/// [ensureSession], [runTurn], [interruptSession] and [deleteSession];
+/// see the library doc above for the division of labor (runTurn never
+/// self-heals a 404 — the caller forgets, re-ensures and retries).
 class OpenCodeServeClient extends LlmClient {
   // `client` must be forwarded to the super constructor AND mirrored into
   // `_injected` below — one parameter, two destinations, so it cannot be
@@ -548,6 +626,200 @@ class OpenCodeServeClient extends LlmClient {
     }
   }
 
+  /// v1.57.0 — resolves the session an execution task prompts: a
+  /// non-empty [conversationKey] with a remembered binding answers that
+  /// id untouched (no create, no model reconcile — the runner owns the
+  /// 404 heal); a miss creates a session carrying the config's
+  /// provider/model pair and registers it under the key, exactly like
+  /// [complete]'s first persistent turn; a null/blank key creates a
+  /// THROWAWAY session that is never registered — the caller deletes
+  /// it itself when done.
+  Future<String> ensureSession({
+    required LlmConfig config,
+    String? conversationKey,
+    http.Client? callClient,
+  }) async {
+    final String base = normalizeOpenCodeBase(config.baseUrl);
+    lastUsedBaseUrl = base;
+    lastUsedPassword = config.apiKey;
+    final http.Client effective = callClient ?? _clientForCall();
+    final bool ownsClient = callClient == null && _injected == null;
+    try {
+      final OpenCodeModelRef? modelRef = tryParseOpenCodeModelRef(
+        config.model,
+      );
+      final String key = conversationKey ?? '';
+      if (key.trim().isEmpty) {
+        return _createSession(
+          effective,
+          base: base,
+          password: config.apiKey,
+          modelRef: modelRef,
+          titled: true,
+        );
+      }
+      final OpenCodeSessionEntry? found = await _findRememberedSession(key);
+      if (found != null && found.sessionId.isNotEmpty) {
+        return found.sessionId;
+      }
+      final String sessionId = await _createSession(
+        effective,
+        base: base,
+        password: config.apiKey,
+        modelRef: modelRef,
+        titled: false,
+      );
+      await _rememberSession(key, _entryFor(sessionId, modelRef));
+      return sessionId;
+    } finally {
+      if (ownsClient) {
+        try {
+          effective.close();
+        } catch (_) {
+          // Never let cleanup mask the resolved session id.
+        }
+      }
+    }
+  }
+
+  /// v1.57.0 — one execution turn against [sessionId], the session the
+  /// caller owns (resolved through [ensureSession]): prompt [text] with
+  /// the persistent body shape, run the SAME live-SSE answer flow
+  /// [complete] uses — [onDelta] streams text live, [onToolActivity]
+  /// streams tool activity live, an unhealthy stream hands over to the
+  /// long-poll wait/read rounds — then read the final assistant message
+  /// and answer its [OpenCodeTurnOutcome]: text, usage and the
+  /// tool-activity trail (bus events plus any `tool` parts the message
+  /// carries for tools the bus never reported, by name). A non-2xx
+  /// (404 included) throws [LlmException] — the caller heals; abort
+  /// semantics mirror [complete]. The session itself is never deleted
+  /// here.
+  Future<OpenCodeTurnOutcome> runTurn({
+    required LlmConfig config,
+    required String sessionId,
+    required String text,
+    void Function(String delta)? onDelta,
+    OpenCodeToolTap? onToolActivity,
+    bool Function()? shouldAbort,
+    http.Client? callClient,
+  }) async {
+    if (shouldAbort?.call() ?? false) {
+      throw const LlmAbortedException('');
+    }
+    final String base = normalizeOpenCodeBase(config.baseUrl);
+    lastUsedBaseUrl = base;
+    lastUsedPassword = config.apiKey;
+    final http.Client effective = callClient ?? _clientForCall();
+    final bool ownsClient = callClient == null && _injected == null;
+    try {
+      final String? promptMessageId = await _promptSession(
+        effective,
+        base: base,
+        password: config.apiKey,
+        sessionId: sessionId,
+        body: <String, dynamic>{'text': text},
+      );
+      final _DeltaTap tap = _DeltaTap(onDelta);
+      final _ToolTap toolTap = _ToolTap(onToolActivity);
+      final _AnswerRead read = await _answerTurn(
+        callClient: effective,
+        base: base,
+        password: config.apiKey,
+        sessionId: sessionId,
+        promptMessageId: promptMessageId,
+        tap: tap,
+        toolTap: toolTap,
+        shouldAbort: shouldAbort,
+      );
+      return _outcomeOf(read, toolTap);
+    } finally {
+      if (ownsClient) {
+        try {
+          effective.close();
+        } catch (_) {
+          // Never let cleanup mask the turn's own outcome.
+        }
+      }
+    }
+  }
+
+  /// v1.57.0 — interrupts whatever [sessionId] is currently running:
+  /// `POST /api/session/{id}/interrupt`, the same request the abort
+  /// path of [complete] makes. This is a plain call — no partial-answer
+  /// recovery, never [LlmAbortedException]; a transport failure or
+  /// non-2xx surfaces as [LlmException] for the caller to decide on.
+  Future<void> interruptSession({
+    required LlmConfig config,
+    required String sessionId,
+    http.Client? callClient,
+  }) async {
+    await _interruptOrDelete(
+      config,
+      callClient,
+      (http.Client effective, String base) async {
+        await _post(
+          effective,
+          Uri.parse('$base/api/session/$sessionId/interrupt'),
+          base: base,
+          password: config.apiKey,
+        );
+      },
+    );
+  }
+
+  /// v1.57.0 — deletes [sessionId] outright (`DELETE
+  /// /api/session/{id}`), the runner's cleanup once a task is over.
+  /// Same error contract as [interruptSession]: transport failures
+  /// surface, [LlmAbortedException] never happens. The registry is NOT
+  /// touched — forgetting a binding is [forgetOpenCodeSession]'s job.
+  Future<void> deleteSession({
+    required LlmConfig config,
+    required String sessionId,
+    http.Client? callClient,
+  }) async {
+    await _interruptOrDelete(
+      config,
+      callClient,
+      (http.Client effective, String base) async {
+        await _delete(
+          effective,
+          Uri.parse('$base/api/session/$sessionId'),
+          base: base,
+          password: config.apiKey,
+        );
+      },
+    );
+  }
+
+  /// Shared one-request plumbing for [interruptSession] and
+  /// [deleteSession]: Basic auth on the request, a fresh throwaway
+  /// client (bounded by the 20s [requestTimeout]) closed in the
+  /// `finally` when [callClient] is null and none was injected, and
+  /// transport errors surfaced — never swallowed, never
+  /// [LlmAbortedException].
+  Future<void> _interruptOrDelete(
+    LlmConfig config,
+    http.Client? callClient,
+    Future<void> Function(http.Client, String) run,
+  ) async {
+    final String base = normalizeOpenCodeBase(config.baseUrl);
+    lastUsedBaseUrl = base;
+    lastUsedPassword = config.apiKey;
+    final http.Client effective = callClient ?? _clientForCall();
+    final bool ownsClient = callClient == null && _injected == null;
+    try {
+      await run(effective, base);
+    } finally {
+      if (ownsClient) {
+        try {
+          effective.close();
+        } catch (_) {
+          // Never let cleanup mask the surfaced transport error.
+        }
+      }
+    }
+  }
+
   /// Routes the turn by [LlmConfig.conversationKey]: persistent (the
   /// chat owns a server-side session that survives the turn) vs
   /// ephemeral (the v1.55 throwaway flow). Both funnel into the shared
@@ -670,7 +942,7 @@ class OpenCodeServeClient extends LlmClient {
         body: promptBody,
       );
     }
-    return _answerTurn(
+    final _AnswerRead read = await _answerTurn(
       callClient: callClient,
       base: base,
       password: password,
@@ -679,6 +951,7 @@ class OpenCodeServeClient extends LlmClient {
       tap: tap,
       shouldAbort: shouldAbort,
     );
+    return read.turn;
   }
 
   /// The ephemeral (null conversation key) turn: throwaway session, the
@@ -719,7 +992,7 @@ class OpenCodeServeClient extends LlmClient {
         sessionId: sessionId,
         body: <String, dynamic>{'text': flattenOpenCodePrompt(messages)},
       );
-      return await _answerTurn(
+      final _AnswerRead read = await _answerTurn(
         callClient: callClient,
         base: base,
         password: password,
@@ -728,6 +1001,7 @@ class OpenCodeServeClient extends LlmClient {
         tap: tap,
         shouldAbort: shouldAbort,
       );
+      return read.turn;
     } finally {
       await _deleteSessionBestEffort(
         callClient,
@@ -743,14 +1017,18 @@ class OpenCodeServeClient extends LlmClient {
   /// the run), fall back to the long-poll rounds when the stream proves
   /// unhealthy, then read the session and extract the final answer
   /// with the v1.55 recipe. [tap] applies the v1.56 delta rule — a turn
-  /// that streamed live never re-emits its whole text at the end.
-  Future<AssistantTurn> _answerTurn({
+  /// that streamed live never re-emits its whole text at the end. A
+  /// [toolTap] (execution turns only) additionally collects the bus's
+  /// `session.tool.*` events for the turn's tool-activity trail; chat
+  /// turns pass none and those events stay bookkeeping.
+  Future<_AnswerRead> _answerTurn({
     required http.Client callClient,
     required String base,
     required String password,
     required String sessionId,
     required String? promptMessageId,
     required _DeltaTap tap,
+    _ToolTap? toolTap,
     required bool Function()? shouldAbort,
   }) async {
     if (_abortRequested(shouldAbort)) {
@@ -769,7 +1047,7 @@ class OpenCodeServeClient extends LlmClient {
       password: password,
       sessionId: sessionId,
       tap: tap,
-      shouldAbort: shouldAbort,
+      toolTap: toolTap,
       fastProbe: () => _probeForEarlyAnswer(
         callClient,
         base: base,
@@ -779,9 +1057,9 @@ class OpenCodeServeClient extends LlmClient {
       ),
       deadline: deadline,
     );
-    final AssistantTurn? early = outcome.earlyAnswer;
+    final _AnswerRead? early = outcome.earlyAnswer;
     if (early != null) {
-      return tap.finish(early);
+      return _AnswerRead(tap.finish(early.turn), early.message);
     }
     if (outcome.end == _SseEnd.aborted) {
       await _abortRun(
@@ -813,7 +1091,7 @@ class OpenCodeServeClient extends LlmClient {
   /// `execution.failed` error message — it only surfaces when the final
   /// answer is empty (a failed run that still produced text answers
   /// with that text).
-  Future<AssistantTurn> _waitReadAnswer({
+  Future<_AnswerRead> _waitReadAnswer({
     required http.Client callClient,
     required String base,
     required String password,
@@ -896,8 +1174,9 @@ class OpenCodeServeClient extends LlmClient {
       final Map<String, dynamic> answer = history[answerIndex];
       final String text = _assistantText(answer);
       if (text.trim().isNotEmpty) {
-        return tap.finish(
-          AssistantTurn(content: text, usage: _tokensOf(answer)),
+        return _AnswerRead(
+          tap.finish(AssistantTurn(content: text, usage: _tokensOf(answer))),
+          answer,
         );
       }
     }
@@ -913,7 +1192,7 @@ class OpenCodeServeClient extends LlmClient {
   /// BEFORE the stream attached (the bus does not replay past events)
   /// would otherwise wait out the full stream. Null = nothing settled
   /// yet; the stream keeps following.
-  Future<AssistantTurn?> _probeForEarlyAnswer(
+  Future<_AnswerRead?> _probeForEarlyAnswer(
     http.Client callClient, {
     required String base,
     required String password,
@@ -934,7 +1213,10 @@ class OpenCodeServeClient extends LlmClient {
     final Map<String, dynamic> answer = messages[answerIndex];
     final String text = _assistantText(answer);
     if (text.trim().isEmpty) return null;
-    return AssistantTurn(content: text, usage: _tokensOf(answer));
+    return _AnswerRead(
+      AssistantTurn(content: text, usage: _tokensOf(answer)),
+      answer,
+    );
   }
 
   // ── Registry plumbing ───────────────────────────────────────────────────
@@ -1283,8 +1565,9 @@ class OpenCodeServeClient extends LlmClient {
     required String password,
     required String sessionId,
     required _DeltaTap tap,
+    _ToolTap? toolTap,
     required bool Function()? shouldAbort,
-    required Future<AssistantTurn?> Function() fastProbe,
+    required Future<_AnswerRead?> Function() fastProbe,
     required DateTime deadline,
   }) async {
     http.StreamedResponse response;
@@ -1310,6 +1593,7 @@ class OpenCodeServeClient extends LlmClient {
     final _EventStreamFollower follower = _EventStreamFollower(
       sessionId: sessionId,
       tap: tap,
+      toolTap: toolTap,
     );
     final StreamSubscription<List<int>> subscription = response.stream.listen(
       follower.onChunk,
@@ -1422,6 +1706,78 @@ class OpenCodeServeClient extends LlmClient {
     final int? output = asJsonInt(tokens?['output']);
     if (input == null || output == null) return null;
     return TokenUsage(promptTokens: input, completionTokens: output);
+  }
+
+  /// v1.57.0 — assembles the execution outcome from the finished
+  /// answer read and the turn's bus-reported tool activities, merging
+  /// in the final assistant message's own `tool` parts for tools the
+  /// bus never named — by tool NAME, so a tool the stream covered is
+  /// never listed twice.
+  OpenCodeTurnOutcome _outcomeOf(_AnswerRead read, _ToolTap toolTap) {
+    final List<OpenCodeToolActivity> activities = <OpenCodeToolActivity>[
+      ...toolTap.activities,
+    ];
+    final Set<String> busTools = toolTap.activities
+        .map((OpenCodeToolActivity activity) => activity.tool)
+        .toSet();
+    final Map<String, dynamic>? message = read.message;
+    if (message != null) {
+      final List<OpenCodeToolActivity> mined = _toolActivitiesOfMessage(
+        message,
+      );
+      for (final OpenCodeToolActivity activity in mined) {
+        if (busTools.add(activity.tool)) activities.add(activity);
+      }
+    }
+    return OpenCodeTurnOutcome(
+      content: read.turn.content,
+      usage: read.turn.usage,
+      toolActivities: activities,
+    );
+  }
+
+  /// v1.57.0 — tool activities mined from an assistant MESSAGE's `tool`
+  /// content parts (the v2 shape: `name` plus `state.status`, with the
+  /// output under `state.content` or the failure under `state.error`).
+  /// This is the recovery path when the event bus never reported a
+  /// tool — an unhealthy stream must not lose the tool trail. `state`
+  /// maps onto the activity vocabulary: completed → success, error →
+  /// failed, running/streaming → started; unknown statuses and nameless
+  /// parts are skipped.
+  List<OpenCodeToolActivity> _toolActivitiesOfMessage(
+    Map<String, dynamic> message,
+  ) {
+    final Object? content = message['content'];
+    if (content is! List) return const <OpenCodeToolActivity>[];
+    final List<OpenCodeToolActivity> activities = <OpenCodeToolActivity>[];
+    for (final Object? part in content) {
+      if (part is! Map<String, dynamic>) continue;
+      if (part['type']?.toString() != 'tool') continue;
+      final String name = part['name']?.toString() ?? '';
+      if (name.isEmpty) continue;
+      final Map<String, dynamic>? state = asJsonMap(part['state']);
+      final String status = state?['status']?.toString() ?? '';
+      if (status == 'completed') {
+        activities.add(
+          OpenCodeToolActivity(
+            tool: name,
+            state: 'success',
+            detail: _firstToolTextPart(state?['content']),
+          ),
+        );
+      } else if (status == 'error') {
+        activities.add(
+          OpenCodeToolActivity(
+            tool: name,
+            state: 'failed',
+            detail: asJsonMap(state?['error'])?['message']?.toString(),
+          ),
+        );
+      } else if (status == 'running' || status == 'streaming') {
+        activities.add(OpenCodeToolActivity(tool: name, state: 'started'));
+      }
+    }
+    return activities;
   }
 
   /// True when the caller asked for an abort at this moment.
@@ -1559,6 +1915,21 @@ enum _SseEnd {
   aborted,
 }
 
+/// One turn's answer read: the finished [AssistantTurn] plus the final
+/// assistant MESSAGE it was extracted from, when a message list
+/// produced it. complete() consumes only the turn; the execution API
+/// additionally mines the message for its tool parts. Library-private
+/// by design.
+class _AnswerRead {
+  const _AnswerRead(this.turn, [this.message]);
+
+  /// The turn's final answer.
+  final AssistantTurn turn;
+
+  /// The assistant message [turn] was extracted from, when known.
+  final Map<String, dynamic>? message;
+}
+
 /// One event-stream follow's result: the [end] verdict plus the
 /// payloads individual endings carry.
 class _SseOutcome {
@@ -1573,8 +1944,8 @@ class _SseOutcome {
   final String? failure;
 
   /// Fast-path probe hit: the run completed before the stream attached,
-  /// so the answer ships without another read.
-  final AssistantTurn? earlyAnswer;
+  /// so the probe's answer read ships without another read.
+  final _AnswerRead? earlyAnswer;
 }
 
 /// Live-delta tap for one turn: forwards [session.text.delta] text into
@@ -1612,6 +1983,27 @@ class _DeltaTap {
   }
 }
 
+/// Tool-activity tap for one turn: records every `session.tool.*`
+/// activity the event bus reports — forwarding each live into the
+/// caller's callback when one listens — so the turn's outcome can
+/// merge the bus trail with the message-mined one. Library-private by
+/// design.
+class _ToolTap {
+  _ToolTap(this._onActivity);
+
+  final OpenCodeToolTap? _onActivity;
+
+  /// Every activity observed on the bus this turn, in arrival order —
+  /// the raw material of [OpenCodeTurnOutcome.toolActivities].
+  final List<OpenCodeToolActivity> activities = <OpenCodeToolActivity>[];
+
+  /// Records [activity]: collected first, forwarded live second.
+  void emit(OpenCodeToolActivity activity) {
+    activities.add(activity);
+    _onActivity?.call(activity);
+  }
+}
+
 /// Live SSE consumer for one turn. The HTTP subscription (the producer)
 /// feeds bytes into [onChunk]; [run] (the consumer) interprets parsed
 /// envelopes between bounded ticks — every tick polls `shouldAbort`,
@@ -1619,7 +2011,11 @@ class _DeltaTap {
 /// turn deadline, so even a byte-silent stream stays abortable and
 /// bounded. Library-private by design.
 class _EventStreamFollower {
-  _EventStreamFollower({required this.sessionId, required this.tap});
+  _EventStreamFollower({
+    required this.sessionId,
+    required this.tap,
+    this.toolTap,
+  });
 
   /// The session whose events this turn cares about — everything else
   /// on the bus is dropped (a `opencode serve` instance may serve other
@@ -1628,6 +2024,17 @@ class _EventStreamFollower {
 
   /// The turn's live-delta tap.
   final _DeltaTap tap;
+
+  /// The turn's tool-activity tap — null on chat turns, where the
+  /// `session.tool.*` events are bookkeeping only.
+  final _ToolTap? toolTap;
+
+  /// Tool NAME by tool-call `id`, learned from the matching
+  /// `session.tool.input.started` event — the success/failed payloads
+  /// carry no name of their own, so this map is the join the activity
+  /// trail is built on (the call id is the join key across the whole
+  /// tool event family and the message's tool part).
+  final Map<String, String> _toolNames = <String, String>{};
 
   /// Undecoded bytes of the frame currently being received.
   final List<int> _pending = <int>[];
@@ -1729,7 +2136,7 @@ class _EventStreamFollower {
   /// idle watchdog — and only then the bounded wait for more bytes.
   Future<_SseOutcome> run({
     required bool Function()? shouldAbort,
-    required Future<AssistantTurn?> Function() fastProbe,
+    required Future<_AnswerRead?> Function() fastProbe,
     required DateTime deadline,
   }) async {
     final Stopwatch opened = Stopwatch()..start();
@@ -1751,7 +2158,7 @@ class _EventStreamFollower {
           !_runStarted &&
           opened.elapsed >= OpenCodeServeClient.fastProbeDelay) {
         _probed = true;
-        final AssistantTurn? answer = await fastProbe();
+        final _AnswerRead? answer = await fastProbe();
         if (answer != null) {
           return _SseOutcome(_SseEnd.completed, earlyAnswer: answer);
         }
@@ -1766,6 +2173,18 @@ class _EventStreamFollower {
         Future<void>.delayed(OpenCodeServeClient.abortPollInterval),
       ]);
     }
+  }
+
+  /// The tool NAME a success/failed event belongs to: those payloads
+  /// carry only the tool-call `id`, so the name comes from the
+  /// remembered `session.tool.input.started` announcement. Null when
+  /// this turn never saw the id announced — the activity is then left
+  /// to the final message read instead (the bus never replays past
+  /// events, so a late-attaching stream genuinely misses the start).
+  String? _toolNameOfCall(Object? id) {
+    final String key = id?.toString() ?? '';
+    if (key.isEmpty) return null;
+    return _toolNames[key];
   }
 
   /// Interprets one envelope: non-null = the loop's verdict, null =
@@ -1812,6 +2231,49 @@ class _EventStreamFollower {
         // would corrupt the final message. Revisit when a reasoning pane
         // lands — the event type is already subscribed above.
         return null;
+      case 'session.tool.input.started':
+        {
+          final String name = data['name']?.toString() ?? '';
+          if (name.isEmpty) return null;
+          final String id = data['id']?.toString() ?? '';
+          if (id.isNotEmpty) _toolNames[id] = name;
+          toolTap?.emit(
+            OpenCodeToolActivity(
+              tool: name,
+              state: 'started',
+              at: DateTime.now(),
+            ),
+          );
+          return null;
+        }
+      case 'session.tool.success':
+        {
+          final String? name = _toolNameOfCall(data['id']);
+          if (name == null) return null;
+          toolTap?.emit(
+            OpenCodeToolActivity(
+              tool: name,
+              state: 'success',
+              detail: _firstToolTextPart(data['content']),
+              at: DateTime.now(),
+            ),
+          );
+          return null;
+        }
+      case 'session.tool.failed':
+        {
+          final String? name = _toolNameOfCall(data['id']);
+          if (name == null) return null;
+          toolTap?.emit(
+            OpenCodeToolActivity(
+              tool: name,
+              state: 'failed',
+              detail: asJsonMap(data['error'])?['message']?.toString(),
+              at: DateTime.now(),
+            ),
+          );
+          return null;
+        }
       case 'session.status':
         // Retry chatter (status.type 'retry') is informational only.
         return null;

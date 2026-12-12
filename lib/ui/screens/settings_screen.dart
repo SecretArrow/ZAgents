@@ -22,6 +22,7 @@ import 'help_screen.dart';
 import 'node_screen.dart';
 import 'modules_screen.dart';
 import 'ollama_manage_screen.dart';
+import 'opencode_tasks_screen.dart';
 import 'providers_screen.dart';
 import 'skills_screen.dart';
 
@@ -101,6 +102,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     String? languageCode,
     ThemeModeSetting? themeMode,
     UaMode? uaMode,
+    bool? opencodeExecutionMode,
   }) {
     final AppSettings current = ref.read(settingsProvider);
     ref
@@ -127,6 +129,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             languageCode: languageCode,
             themeMode: themeMode,
             uaMode: uaMode,
+            opencodeExecutionMode:
+                opencodeExecutionMode ?? current.opencodeExecutionMode,
           ),
         );
     if (mounted) {
@@ -426,6 +430,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             const SizedBox(height: 16),
+
+            // -- OpenCode Serve execution mode (v1.57.0) --------------------
+            // Chat tasks delegated to the connected `opencode serve` VM for
+            // autonomous multi-step execution. Shown ONLY while the OpenCode
+            // Serve engine is the active provider — other engines never run
+            // the execution path, so the tile would be a dead switch.
+            if (settings.engine == LlmEngine.opencodeServe) ...<Widget>[
+              _card(
+                child: SwitchListTile(
+                  key: const Key('opencode-execution-toggle'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(strings.opencodeExecutionTitle),
+                  subtitle: Text(
+                    strings.opencodeExecutionSubtitle,
+                    style: TextStyle(fontSize: 12, color: palette.muted),
+                  ),
+                  value: settings.opencodeExecutionMode,
+                  onChanged: (bool value) =>
+                      _commit(opencodeExecutionMode: value),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // -- OpenCode Tasks (v1.57.0) ---------------------------------
+              // The tasks manager: delegated objectives with journals,
+              // artifacts and run/approve/deny controls. Same engine guard
+              // as the toggle above — execution-mode screens only exist
+              // for OpenCode Serve users.
+              _card(
+                child: ListTile(
+                  key: const Key('opencode-tasks-tile'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.checklist_rounded),
+                  title: Text(strings.opencodeTasksTileTitle),
+                  subtitle: Text(
+                    strings.opencodeTasksTileSubtitle,
+                    style: TextStyle(fontSize: 12, color: palette.muted),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const OpenCodeTasksScreen(),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
 
             // -- Agent -----------------------------------------------------
             _sectionTitle(strings.agentSection),

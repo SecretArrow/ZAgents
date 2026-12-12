@@ -37,7 +37,7 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
   - ✅ validasi (nama wajib, URL wajib, nama ganda ditolak) + hapus provider
     dengan konfirmasi, aktifkan provider satu ketukan (⚡),
   - migrasi otomatis dari key lama.
-  - 🆕 **OpenCode Serve (v1.55.0 → v1.56.0)** — [opencode](https://opencode.ai)
+  - 🆕 **OpenCode Serve (v1.55.0 → v1.57.0)** — [opencode](https://opencode.ai)
     punya mode headless: jalankan **`opencode serve`** di komputer (set
     `OPENCODE_PASSWORD`) lalu isi **URL + password** di presetnya (field API
     key = password tsb, Basic auth user `opencode`). Sejak v1.56.0 tiap chat
@@ -49,6 +49,40 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
     di-reconcile ke sesi (`POST /api/session/{id}/model`); server kehilangan
     sesi (404) → sesi baru dibuat otomatis (self-heal); dan sesi server
     dihapus saat chat dihapus.
+  - **OpenCode Serve execution mode (v1.57.0)** — the connected server is
+    now a real execution engine, not just a chat transport: an
+    **"OpenCode execution mode" toggle** in Settings (shown only while the
+    active engine is OpenCode Serve) turns every chat message into an
+    objective executed multi-step on the server — the agent plans and
+    calls its own tools (bash, file edits, …) server-side while live
+    progress streams to the chat, artifacts and approval questions render
+    in chat, and toggle-off keeps the v1.56 persistent-session chat
+    exactly. The **OpenCode Tasks screen** (Settings → OpenCode Tasks)
+    manages delegated tasks: create, run, stop, resume, approve/deny; a
+    per-task journal (tool activities, retries, errors); artifact
+    download via `GET /api/fs/read` into
+    `<documents>/opencode-artifacts/<taskId>/`; and a connection card
+    (`GET /api/info` + `GET /api/session/active`). The runner drives each
+    run with a bounded step budget, session-404 self-heal, retry backoff,
+    interrupt-on-stop, approval pause/resume and per-turn checkpointing;
+    tasks still "running" after an app restart become interrupted and
+    are NEVER auto-resumed. Every final message is scanned for the marker
+    protocol: `ZAGENTS-COMPLETE:` (verified done), `ZAGENTS-BLOCKED:`
+    (genuine blocker), `ZAGENTS-APPROVAL: <action> | <consequences>`
+    (consequential action — the user decides, the app never auto-answers)
+    and `ZAGENTS-ARTIFACTS:` (comma-separated file paths). The VM client
+    speaks real endpoints, verified against the OpenCode v2 OpenAPI:
+    `GET /api/fs/read`, `POST /api/experimental/fs/write`,
+    `POST /api/shell` + `GET /api/shell/{id}/output`,
+    `GET /api/session/{id}/diff`, `GET /api/info`,
+    `GET /api/session/active`. Honest limitations: the "VM" is the
+    server's own working environment — the machine where `opencode serve`
+    runs — not a separate sandbox; the phone must be able to reach the
+    server URL; shell completion semantics are best-effort per the
+    server's output cursor API; tasks keep running only while the app
+    process is alive (execution-mode chats additionally honor the
+    existing run-in-background setting); and approval enforcement is
+    cooperative, not a sandbox.
 - **Katalog model live** — pemilih model selalu terikat ke **provider yang
   di-set default di Settings** (nama provider + host tampil di header) dan
   mengambil daftar langsung dari `GET {baseUrl}/models`, lengkap dengan:

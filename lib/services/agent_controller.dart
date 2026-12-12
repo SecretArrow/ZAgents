@@ -18,6 +18,9 @@ import 'make_plugins.dart';
 import 'module_registry.dart';
 import 'module_runtime.dart';
 import 'opencode_client.dart';
+import 'opencode_task_model.dart';
+import 'opencode_task_repository.dart';
+import 'opencode_task_runner.dart';
 import 'skill_registry.dart';
 import 'tool_executor.dart';
 
@@ -2442,41 +2445,62 @@ class ChatController extends Notifier<ChatState> {
     int attempt = 0;
     bool noteShown = false;
     String partial = '';
+    // The live-delta funnel BOTH completion paths stream through: the
+    // buffer grows and the trailing placeholder message mirrors it on
+    // the throttled cadence below (v1.39.0 background + v1.34.0 jank
+    // gates apply to the normal path and to EXECUTION mode alike).
+    void onDelta(String delta) {
+      buffer.write(delta);
+      // v1.39.0: a BACKGROUND session renders nothing, so skip
+      // the O(n) buffer→string→ChatMessage materialization and
+      // the state emission entirely. openChat materializes the
+      // buffer once if the user comes back mid-turn; the turn
+      // consumer writes the authoritative message at the end.
+      if (_activeSessionId != run.sessionId) return;
+      // v1.34.0 jank fix: the O(n) transcript copy (buffer →
+      // ChatMessage) used to run on EVERY delta — hundreds of
+      // copies per answer on fast providers. Gate it behind the
+      // same 48ms streaming gap as the state emission; the turn
+      // consumer writes the authoritative message from the final
+      // turn anyway. When the user presses Stop, every remaining
+      // delta DOES update again so the abort keeps full text.
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final int last = _lastStreamSync[run.sessionId] ?? 0;
+      if (now - last < _streamSyncGapMs && !run.stopRequested) {
+        return;
+      }
+      _lastStreamSync[run.sessionId] = now;
+      run.messages[run.messages.length - 1] = _preserveLastId(
+        run,
+        ChatMessage.assistant(buffer.toString(), isStreaming: true),
+      );
+      _sync(run);
+    }
     while (true) {
       try {
+        // v1.57.0 — EXECUTION mode: with the OpenCode Serve engine active
+        // and the toggle on, the whole turn is delegated to the opencode
+        // task runner instead of a plain streamed completion. A null
+        // return (no extractable text objective / transport) falls
+        // through to the normal path below — never a crash.
+        if (settings.engine == LlmEngine.opencodeServe &&
+            settings.opencodeExecutionMode) {
+          final AssistantTurn? executed = await _completeViaOpenCodeExecution(
+            config: config,
+            messages: wire,
+            run: run,
+            strings: strings,
+            onDelta: onDelta,
+          );
+          if (executed != null) return executed;
+        }
         return await ref
             .read(llmClientProvider)
             .complete(
               config: config,
               messages: wire,
               tools: tools,
-              onDelta: (delta) {
-                buffer.write(delta);
-                // v1.39.0: a BACKGROUND session renders nothing, so skip
-                // the O(n) buffer→string→ChatMessage materialization and
-                // the state emission entirely. openChat materializes the
-                // buffer once if the user comes back mid-turn; the turn
-                // consumer writes the authoritative message at the end.
-                if (_activeSessionId != run.sessionId) return;
-                // v1.34.0 jank fix: the O(n) transcript copy (buffer →
-                // ChatMessage) used to run on EVERY delta — hundreds of
-                // copies per answer on fast providers. Gate it behind the
-                // same 48ms streaming gap as the state emission; the turn
-                // consumer writes the authoritative message from the final
-                // turn anyway. When the user presses Stop, every remaining
-                // delta DOES update again so the abort keeps full text.
-                final int now = DateTime.now().millisecondsSinceEpoch;
-                final int last = _lastStreamSync[run.sessionId] ?? 0;
-                if (now - last < _streamSyncGapMs && !run.stopRequested) {
-                  return;
-                }
-                _lastStreamSync[run.sessionId] = now;
-                run.messages[run.messages.length - 1] = _preserveLastId(
-                  run,
-                  ChatMessage.assistant(buffer.toString(), isStreaming: true),
-                );
-                _sync(run);
-              },
+              onDelta: onDelta,
               // Stop must interrupt DURING the stream, not after it.
               shouldAbort: () => run.stopRequested,
               // v1.42.0: lets forceStop() hard-close THIS run's transport
@@ -2559,6 +2583,128 @@ class ChatController extends Notifier<ChatState> {
         }
       }
     }
+  }
+
+  /// v1.57.0 — EXECUTION-mode completion for the OpenCode Serve engine:
+  /// the LAST plain-text user message on the wire becomes the objective
+  /// of a transient [OpenCodeTaskRecord] (persist: false — chat surfaces
+  /// never touch the tasks repository) driven by [OpenCodeTaskRunner]
+  /// against the chat's own server session ([_SessionRun.sessionId] is
+  /// the conversation key), streamed live through [onDelta] and stopped
+  /// through [run]. The transport is `ref.read(llmClientProvider)` — an
+  /// [OpenCodeServeClient] whenever the engine is opencodeServe, the
+  /// only case this helper runs.
+  ///
+  /// Returns null when the objective cannot be extracted from a
+  /// plain-text user message (or the provider is not the opencode
+  /// transport): the caller then keeps the normal LLM path, so an
+  /// image-only or malformed wire NEVER crashes the chat. Terminal
+  /// statuses map onto the exceptions the normal path already knows —
+  /// aborted rethrows [LlmAbortedException] (the streamed partial stays
+  /// on screen upstream), failed throws [LlmException] (the existing
+  /// retry / error UX is reused as-is).
+  Future<AssistantTurn?> _completeViaOpenCodeExecution({
+    required LlmConfig config,
+    required List<Map<String, dynamic>> messages,
+    required _SessionRun run,
+    required AppStrings strings,
+    void Function(String delta)? onDelta,
+  }) async {
+    String? objective;
+    for (int i = messages.length - 1; i >= 0; i--) {
+      final Map<String, dynamic> message = messages[i];
+      if (message['role'] != 'user') continue;
+      final Object? content = message['content'];
+      objective = content is String && content.trim().isNotEmpty
+          ? content.trim()
+          : null;
+      break; // The LAST user message decides; nothing older.
+    }
+    if (objective == null) return null;
+
+    final LlmClient transport = ref.read(llmClientProvider);
+    if (transport is! OpenCodeServeClient) {
+      // Not the opencode transport (a test override, a provider swap
+      // mid-flight): fall back to the plain path instead of crashing.
+      return null;
+    }
+    final OpenCodeTaskRepository repository =
+        await OpenCodeTaskRepository.create();
+    final OpenCodeTaskRunner runner = OpenCodeTaskRunner(
+      client: transport,
+      repository: repository,
+    );
+    final OpenCodeTaskRecord task = OpenCodeTaskRecord(
+      id: newId(),
+      objective: objective,
+      conversationKey: run.sessionId,
+      maxSteps: 8,
+      createdAt: DateTime.now(),
+    );
+
+    // Latest record the runner's progress funnel showed — the
+    // awaiting-approval branch reads the approval off it.
+    OpenCodeTaskRecord latest = task;
+    int seenSteps = 0;
+    final BackgroundRun background = ref.read(backgroundRunServiceProvider);
+    final OpenCodeTaskResult result = await runner.run(
+      task: task,
+      config: config,
+      persist: false,
+      onDelta: onDelta,
+      shouldAbort: () => run.stopRequested,
+      onProgress: (OpenCodeTaskRecord record) {
+        latest = record;
+        // Background progress line, exactly like agent-mode tool steps —
+        // best-effort (fire and forget): the run never blocks on
+        // notification I/O.
+        if (record.completedSteps <= seenSteps) return;
+        seenSteps = record.completedSteps;
+        final String line = strings.notifStep(seenSteps, 'opencode');
+        unawaited(background.updateStatus(line));
+        unawaited(
+          background.updateSessionStatus(
+            sessionId: run.sessionId,
+            text: line,
+          ),
+        );
+      },
+    );
+
+    String body() => result.lastTurnContent.trim().isEmpty
+        ? result.summary
+        : result.lastTurnContent;
+    switch (result.status) {
+      case OpenCodeTaskStatus.completed:
+        String content = body();
+        if (result.artifacts.isNotEmpty) {
+          content = '$content\n\nArtifacts: ${result.artifacts.join(', ')}';
+        }
+        return AssistantTurn(content: content);
+      case OpenCodeTaskStatus.blocked:
+        return AssistantTurn(content: 'Blocked: ${body()}');
+      case OpenCodeTaskStatus.awaitingApproval:
+        final OpenCodeApprovalRequest? approval = latest.approval;
+        return AssistantTurn(
+          content: approval == null
+              ? '${body()}\n\nApproval required.'
+              : '${body()}\n\nApproval required.\n'
+                  'Action: ${approval.action}\n'
+                  'Consequences: ${approval.consequences}\n'
+                  'Reply approve or deny.',
+        );
+      case OpenCodeTaskStatus.aborted:
+        throw const LlmAbortedException('');
+      case OpenCodeTaskStatus.failed:
+        throw LlmException(result.error ?? 'execution failed');
+      case OpenCodeTaskStatus.pending:
+      case OpenCodeTaskStatus.running:
+      case OpenCodeTaskStatus.interrupted:
+        // runner.run only answers terminal statuses; the plain summary is
+        // the honest fallback for the impossible three.
+        break;
+    }
+    return AssistantTurn(content: result.summary);
   }
 
   /// Test hook (v1.32.0): poll cadence of the airplane-aware wait. Tests

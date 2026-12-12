@@ -1943,4 +1943,90 @@ class AppStringsEs implements AppStrings {
   String get liveBrowserRefusalNotFound => 'Ese chat ya no existe.';
   @override
   String get liveBrowserRefusalGeneric => 'No se pudo enviar al chat.';
+
+  // -- OpenCode Serve execution mode (v1.57.0) --------------------------
+  @override
+  String get opencodeExecutionTitle => 'Modo de ejecución de OpenCode';
+  @override
+  String get opencodeExecutionSubtitle =>
+      'Envía las tareas del chat a la VM de opencode serve conectada para '
+      'su ejecución autónoma en varios pasos';
+
+  // -- OpenCode Tasks screen (v1.57.0) -----------------------------------
+  @override
+  String get opencodeTasksTitle => 'Tareas de OpenCode';
+  @override
+  String get opencodeTasksTileTitle => 'Tareas de OpenCode';
+  @override
+  String get opencodeTasksTileSubtitle =>
+      'Delega objetivos a la VM de opencode serve';
+  @override
+  String opencodeConnectionOk(String version) => 'Conectado · $version';
+  @override
+  String get opencodeConnectionOffline => 'Sin conexión';
+  @override
+  String opencodeActiveSessions(int count) => 'Sesiones activas: $count';
+  @override
+  String get opencodeSetupRequired =>
+      'Configura primero el proveedor de OpenCode Serve — la URL base y '
+      'el modelo están en Proveedores.';
+  @override
+  String get opencodeRefresh => 'Actualizar';
+  @override
+  String get opencodeNewTask => 'Nueva tarea';
+  @override
+  String get opencodeObjectiveLabel => 'Objetivo';
+  @override
+  String get opencodeMaxStepsLabel => 'Máx. pasos';
+  @override
+  String get opencodeCreate => 'Crear';
+  @override
+  String get opencodeNewTaskInvalid =>
+      'Escribe un objetivo; los pasos deben ser un número del 1 al 64.';
+  @override
+  String get opencodeRun => 'Ejecutar';
+  @override
+  String get opencodeResume => 'Reanudar';
+  @override
+  String get opencodeStop => 'Detener';
+  @override
+  String get opencodeApprove => 'Aprobar';
+  @override
+  String get opencodeDeny => 'Rechazar';
+  @override
+  String get opencodeDelete => 'Eliminar';
+  @override
+  String get opencodeLogsEmpty => 'Aún no hay registros';
+  @override
+  String get opencodeArtifactsSection => 'Artefactos';
+  @override
+  String get opencodeSaveArtifact => 'Guardar artefacto';
+  @override
+  String opencodeSavedTo(String path) => 'Guardado en $path';
+  @override
+  String get opencodeStatusPending => 'Pendiente';
+  @override
+  String get opencodeStatusRunning => 'En ejecución';
+  @override
+  String get opencodeStatusAwaitingApproval => 'Esperando aprobación';
+  @override
+  String get opencodeStatusCompleted => 'Completada';
+  @override
+  String get opencodeStatusBlocked => 'Bloqueada';
+  @override
+  String get opencodeStatusFailed => 'Fallida';
+  @override
+  String get opencodeStatusAborted => 'Abortada';
+  @override
+  String get opencodeStatusInterrupted => 'Interrumpida';
+  @override
+  String get opencodeLimitationNote =>
+      'Las tareas se ejecutan en la instancia de opencode serve conectada '
+      'y solo siguen activas mientras el proceso de la app esté vivo.';
+  @override
+  String get opencodeChooseModelFirst =>
+      'Elige primero un modelo en Proveedores';
+  @override
+  String get opencodeTasksEmpty =>
+      'Aún no hay tareas — toca Nueva tarea para delegar un objetivo.';
 }
