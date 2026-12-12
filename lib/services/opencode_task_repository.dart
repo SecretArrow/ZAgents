@@ -21,10 +21,8 @@ import 'opencode_task_model.dart';
 /// private persist step are swallowed — storage must never crash boot,
 /// the tasks screen or an ongoing run.
 class OpenCodeTaskRepository {
-  OpenCodeTaskRepository._(
-    this._prefs,
-    Map<String, OpenCodeTaskRecord> loaded,
-  ) : _tasks = loaded;
+  OpenCodeTaskRepository._(this._prefs, Map<String, OpenCodeTaskRecord> loaded)
+    : _tasks = loaded;
 
   final SharedPreferences _prefs;
 
@@ -139,8 +137,7 @@ class OpenCodeTaskRepository {
       await _prefs.setString(
         kPrefsKey,
         jsonEncode(<String, dynamic>{
-          for (final MapEntry<String, OpenCodeTaskRecord> row
-              in _tasks.entries)
+          for (final MapEntry<String, OpenCodeTaskRecord> row in _tasks.entries)
             row.key: row.value.toJson(),
         }),
       );

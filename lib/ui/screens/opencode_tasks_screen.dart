@@ -214,9 +214,7 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
     for (int i = lines.length - 1; i >= 0; i--) {
       final String line = lines[i].trim();
       if (line.isEmpty) continue;
-      return line.length > _kDeltaClip
-          ? line.substring(0, _kDeltaClip)
-          : line;
+      return line.length > _kDeltaClip ? line.substring(0, _kDeltaClip) : line;
     }
     return '';
   }
@@ -257,33 +255,31 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
       client: OpenCodeServeClient(),
       repository: repository,
     );
-    unawaited(
-      () async {
-        OpenCodeTaskResult? result;
-        try {
-          result = await runner.run(
-            task: task,
-            config: config,
-            onProgress: _onProgress,
-            onDelta: (String delta) => _onDelta(task.id, delta),
-            shouldAbort: () => _abortFlags[task.id] ?? false,
-            approvalDecision: approvalDecision,
-          );
-        } catch (_) {
-          // The runner classifies every Llm failure into a result; an
-          // unexpected throw still must release the in-flight slot —
-          // swallowed here on purpose, nothing else is reported.
-        } finally {
-          _inFlight.remove(task.id);
-          _abortFlags.remove(task.id);
-          _liveDeltas.remove(task.id);
-        }
-        if (result == null) return;
-        await _reload();
-        if (!mounted) return;
-        _snack(_resultSnack(strings, result));
-      }(),
-    );
+    unawaited(() async {
+      OpenCodeTaskResult? result;
+      try {
+        result = await runner.run(
+          task: task,
+          config: config,
+          onProgress: _onProgress,
+          onDelta: (String delta) => _onDelta(task.id, delta),
+          shouldAbort: () => _abortFlags[task.id] ?? false,
+          approvalDecision: approvalDecision,
+        );
+      } catch (_) {
+        // The runner classifies every Llm failure into a result; an
+        // unexpected throw still must release the in-flight slot —
+        // swallowed here on purpose, nothing else is reported.
+      } finally {
+        _inFlight.remove(task.id);
+        _abortFlags.remove(task.id);
+        _liveDeltas.remove(task.id);
+      }
+      if (result == null) return;
+      await _reload();
+      if (!mounted) return;
+      _snack(_resultSnack(strings, result));
+    }());
   }
 
   /// One-line snack for a finished run: status label + clipped summary.
@@ -321,8 +317,9 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
       _snack(strings.opencodeSetupRequired);
       return;
     }
-    final DocumentsDirResolver resolveDocuments =
-        ref.read(documentsDirProvider);
+    final DocumentsDirResolver resolveDocuments = ref.read(
+      documentsDirProvider,
+    );
     try {
       final Uint8List bytes = await OpenCodeVmClient().readFile(
         baseUrl: preset.baseUrl,
@@ -441,7 +438,7 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
     await _createTask(created.$1, created.$2);
   }
 
-  /// Persists the new pending record (conversation key 'task-<id>') and
+  /// Persists the new pending record (conversation key `task-<id>`) and
   /// starts its first run right away.
   Future<void> _createTask(String objective, int maxSteps) async {
     final OpenCodeTaskRepository? repository = _repository;
@@ -541,28 +538,28 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
   /// Setup-required card (no OpenCode Serve preset, or a blank base
   /// URL): the tasks list still renders below it.
   Widget _setupCard(AppStrings strings, ZPalette palette) => Card(
-        key: const Key('opencode-setup-card'),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: <Widget>[
-              Icon(Icons.dns_outlined, size: 32, color: palette.muted),
-              const SizedBox(height: 8),
-              Text(
-                strings.opencodeSetupRequired,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: palette.muted,
-                  height: 1.35,
-                ),
-              ),
-            ],
+    key: const Key('opencode-setup-card'),
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: <Widget>[
+          Icon(Icons.dns_outlined, size: 32, color: palette.muted),
+          const SizedBox(height: 8),
+          Text(
+            strings.opencodeSetupRequired,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: palette.muted,
+              height: 1.35,
+            ),
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 
-  /// Connection status card: 'v<version>' + active-session count when
+  /// Connection status card: `v<version>` + active-session count when
   /// the probe answered; the offline line + the error's class name when
   /// it threw; the first probe shows a spinner row.
   Widget _connectionCard(AppStrings strings, ZPalette palette) {
@@ -579,10 +576,7 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
               const SizedBox(width: 12),
-              Text(
-                '…',
-                style: TextStyle(fontSize: 12.5, color: palette.muted),
-              ),
+              Text('…', style: TextStyle(fontSize: 12.5, color: palette.muted)),
             ],
           ),
         ),
@@ -647,26 +641,26 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
   }
 
   Widget _emptyCard(AppStrings strings, ZPalette palette) => Card(
-        key: const Key('opencode-tasks-empty-card'),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: <Widget>[
-              Icon(Icons.checklist_rounded, size: 32, color: palette.muted),
-              const SizedBox(height: 8),
-              Text(
-                strings.opencodeTasksEmpty,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: palette.muted,
-                  height: 1.35,
-                ),
-              ),
-            ],
+    key: const Key('opencode-tasks-empty-card'),
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: <Widget>[
+          Icon(Icons.checklist_rounded, size: 32, color: palette.muted),
+          const SizedBox(height: 8),
+          Text(
+            strings.opencodeTasksEmpty,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: palette.muted,
+              height: 1.35,
+            ),
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 }
 
 /// One task card: objective (two lines, clipped), the live delta
@@ -827,8 +821,10 @@ class _TaskCard extends StatelessWidget {
           style: TextStyle(fontSize: 11.5, color: palette.muted),
         )
       else
-        for (final OpenCodeTaskLogEntry entry
-            in _latestLogs(task.logs, _kLogLines))
+        for (final OpenCodeTaskLogEntry entry in _latestLogs(
+          task.logs,
+          _kLogLines,
+        ))
           Text(
             '[${entry.level.name}] ${entry.message}',
             maxLines: 2,
@@ -846,10 +842,7 @@ class _TaskCard extends StatelessWidget {
         const SizedBox(height: 10),
         Text(
           strings.opencodeArtifactsSection,
-          style: const TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-          ),
+          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
         Wrap(
@@ -931,18 +924,18 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 10.5, color: color),
-        ),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 10.5, color: color),
+    ),
+  );
 }
 
 /// Localized name per status — chips and result snacks share it.

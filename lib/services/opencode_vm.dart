@@ -100,8 +100,8 @@ class OpenCodeVmClient {
   /// polls — tests inject an instant one so drain loops finish
   /// without real delays.
   OpenCodeVmClient({http.Client? client, Future<void> Function()? sleeper})
-      : _injected = client,
-        _sleeper = sleeper ?? _defaultSleeper;
+    : _injected = client,
+      _sleeper = sleeper ?? _defaultSleeper;
 
   final http.Client? _injected;
 
@@ -264,15 +264,12 @@ class OpenCodeVmClient {
     final http.Response created = await _postJson(
       Uri.parse('$base/api/shell'),
       password,
-      <String, Object?>{
-        'command': command,
-        if (cwd != null) 'cwd': cwd,
-        if (timeoutMs != null) 'timeout': timeoutMs,
-      },
+      <String, Object?>{'command': command, 'cwd': ?cwd, 'timeout': ?timeoutMs},
     );
     _expectStatus(created, 'shell start');
-    final Map<String, Object?> info =
-        _asMap(_unwrapData(_decodeTolerant(created.body)));
+    final Map<String, Object?> info = _asMap(
+      _unwrapData(_decodeTolerant(created.body)),
+    );
     final Object? createdExit = info['exit'];
     final int? exitCode = createdExit is int ? createdExit : null;
     final Object? id = info['id'];
@@ -315,8 +312,9 @@ class OpenCodeVmClient {
         password,
       );
       _expectStatus(response, 'shell output read');
-      final Map<String, Object?> data =
-          _asMap(_unwrapData(_decodeTolerant(response.body)));
+      final Map<String, Object?> data = _asMap(
+        _unwrapData(_decodeTolerant(response.body)),
+      );
       final Object? chunk = data['output'];
       if (chunk is String) output.write(chunk);
       final Object? nextCursor = data['cursor'];
@@ -342,8 +340,9 @@ class OpenCodeVmClient {
   /// Basic-auth headers — the username is always [kOpenCodeUsername]
   /// via [openCodeBasicAuthHeader]; the password is the server's
   /// OPENCODE_PASSWORD.
-  Map<String, String> _authHeaders(String password) =>
-      <String, String>{'authorization': openCodeBasicAuthHeader(password)};
+  Map<String, String> _authHeaders(String password) => <String, String>{
+    'authorization': openCodeBasicAuthHeader(password),
+  };
 
   /// Runs one request on the right transport — the injected test
   /// client as-is, otherwise a throwaway [http.Client] closed here —
@@ -376,9 +375,8 @@ class OpenCodeVmClient {
 
   /// GET with auth headers only.
   Future<http.Response> _get(Uri uri, String password) => _request(
-        (http.Client client) =>
-            client.get(uri, headers: _authHeaders(password)),
-      );
+    (http.Client client) => client.get(uri, headers: _authHeaders(password)),
+  );
 
   /// POST with a JSON body and the JSON content type.
   Future<http.Response> _postJson(
@@ -386,22 +384,19 @@ class OpenCodeVmClient {
     String password,
     Map<String, Object?> body,
   ) => _request(
-        (http.Client client) => client.post(
-          uri,
-          headers: <String, String>{
-            ..._authHeaders(password),
-            'content-type': 'application/json',
-          },
-          body: jsonEncode(body),
-        ),
-      );
+    (http.Client client) => client.post(
+      uri,
+      headers: <String, String>{
+        ..._authHeaders(password),
+        'content-type': 'application/json',
+      },
+      body: jsonEncode(body),
+    ),
+  );
 
   /// POST with a raw octet-stream body.
-  Future<http.Response> _postBytes(
-    Uri uri,
-    String password,
-    List<int> bytes,
-  ) => _request(
+  Future<http.Response> _postBytes(Uri uri, String password, List<int> bytes) =>
+      _request(
         (http.Client client) => client.post(
           uri,
           headers: <String, String>{
@@ -424,10 +419,7 @@ class OpenCodeVmClient {
     final int code = response.statusCode;
     final bool ok = only200 ? code == 200 : code >= 200 && code < 300;
     if (!ok) {
-      throw OpenCodeVmException(
-        '$what failed (HTTP $code)',
-        statusCode: code,
-      );
+      throw OpenCodeVmException('$what failed (HTTP $code)', statusCode: code);
     }
   }
 }

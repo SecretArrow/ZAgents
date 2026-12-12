@@ -7,8 +7,7 @@ void main() {
   group('OpenCodeTaskRepository', () {
     test('empty store — list is empty and find returns null', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       expect(await repo.list(), isEmpty);
       expect(await repo.find('task-1'), isNull);
@@ -20,8 +19,7 @@ void main() {
 
     test('save → find roundtrips the full record', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       final OpenCodeTaskRecord record = OpenCodeTaskRecord(
         id: 'task-1',
@@ -84,8 +82,7 @@ void main() {
 
     test('list orders newest first by createdAt', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       // Saved oldest first on purpose: ordering must come from
       // createdAt, not from insertion order.
@@ -129,8 +126,7 @@ void main() {
             '"t-nodate":{"id":"t-nodate","objective":"o",'
             '"conversationKey":"t"}}',
       });
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       expect(
         (await repo.list()).map((OpenCodeTaskRecord r) => r.id).toList(),
@@ -138,11 +134,9 @@ void main() {
       );
     });
 
-    test('save upserts — the same id overwrites the previous row',
-        () async {
+    test('save upserts — the same id overwrites the previous row', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       final OpenCodeTaskRecord running = OpenCodeTaskRecord(
         id: 'task-1',
@@ -167,8 +161,7 @@ void main() {
 
     test('remove drops the row; an absent id is a no-op', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       await repo.save(
         OpenCodeTaskRecord(
@@ -188,8 +181,7 @@ void main() {
 
     test('clear wipes every stored task', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       await repo.save(
         OpenCodeTaskRecord(
@@ -215,25 +207,21 @@ void main() {
       expect(await repo.find('task-2'), isNull);
     });
 
-    test('corrupted stored JSON degrades to an empty repository',
-        () async {
+    test('corrupted stored JSON degrades to an empty repository', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         OpenCodeTaskRepository.kPrefsKey: '{not json',
       });
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       expect(await repo.list(), isEmpty);
       expect(await repo.find('task-1'), isNull);
     });
 
-    test('a non-map JSON payload degrades to an empty repository',
-        () async {
+    test('a non-map JSON payload degrades to an empty repository', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         OpenCodeTaskRepository.kPrefsKey: '[1,2,3]',
       });
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       expect(await repo.list(), isEmpty);
       expect(await repo.find('task-1'), isNull);
@@ -250,8 +238,7 @@ void main() {
             '"t-empty":{"id":"","objective":"empty id",'
             '"conversationKey":"t"}}',
       });
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       final List<OpenCodeTaskRecord> rows = await repo.list();
       expect(rows, hasLength(1));
@@ -265,8 +252,7 @@ void main() {
 
     test('markInterruptedAtBoot flips running to interrupted', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
-      final OpenCodeTaskRepository repo =
-          await OpenCodeTaskRepository.create();
+      final OpenCodeTaskRepository repo = await OpenCodeTaskRepository.create();
 
       final OpenCodeTaskRecord running = OpenCodeTaskRecord(
         id: 'task-run',
@@ -307,8 +293,10 @@ void main() {
       expect(flipped?.status, OpenCodeTaskStatus.interrupted);
       expect(flipped?.logs, hasLength(1));
       expect(flipped?.logs.single.level, OpenCodeTaskLogLevel.info);
-      expect(flipped?.logs.single.message,
-          'app restarted mid-run — resume manually');
+      expect(
+        flipped?.logs.single.message,
+        'app restarted mid-run — resume manually',
+      );
 
       // Everything not running stays exactly as saved.
       final OpenCodeTaskRecord? wait = await repo.find('task-wait');
@@ -325,15 +313,15 @@ void main() {
       // The flip is persisted, not just in-memory.
       final OpenCodeTaskRepository reloaded =
           await OpenCodeTaskRepository.create();
-      final OpenCodeTaskRecord? reread =
-          await reloaded.find('task-run');
+      final OpenCodeTaskRecord? reread = await reloaded.find('task-run');
       expect(reread?.status, OpenCodeTaskStatus.interrupted);
-      expect(reread?.logs.single.message,
-          'app restarted mid-run — resume manually');
+      expect(
+        reread?.logs.single.message,
+        'app restarted mid-run — resume manually',
+      );
     });
 
-    test('saved tasks survive a second create() from the same store',
-        () async {
+    test('saved tasks survive a second create() from the same store', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final OpenCodeTaskRepository first =
           await OpenCodeTaskRepository.create();
@@ -428,14 +416,17 @@ void main() {
         artifacts: <String>['/srv/a.txt', '/srv/b.txt'],
       );
 
-      final OpenCodeTaskRecord merged = base.withArtifacts(
-        <String>['/srv/b.txt', '/srv/new.txt', ''],
-      );
+      final OpenCodeTaskRecord merged = base.withArtifacts(<String>[
+        '/srv/b.txt',
+        '/srv/new.txt',
+        '',
+      ]);
 
-      expect(
-        merged.artifacts,
-        <String>['/srv/a.txt', '/srv/b.txt', '/srv/new.txt'],
-      );
+      expect(merged.artifacts, <String>[
+        '/srv/a.txt',
+        '/srv/b.txt',
+        '/srv/new.txt',
+      ]);
     });
 
     test('withApproval pauses on the request', () {

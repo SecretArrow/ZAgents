@@ -154,44 +154,32 @@ Map<String, dynamic> _toolInputStarted(
   String sessionId,
   String id,
   String name,
-) => _evt(
-  'session.tool.input.started',
-  <String, dynamic>{
-    'sessionID': sessionId,
-    'assistantMessageID': 'msg_a1',
-    'id': id,
-    'name': name,
-  },
-);
+) => _evt('session.tool.input.started', <String, dynamic>{
+  'sessionID': sessionId,
+  'assistantMessageID': 'msg_a1',
+  'id': id,
+  'name': name,
+});
 
 Map<String, dynamic> _toolSuccess(
   String sessionId,
   String id,
   List<Map<String, dynamic>> content,
-) => _evt(
-  'session.tool.success',
-  <String, dynamic>{
-    'sessionID': sessionId,
-    'assistantMessageID': 'msg_a1',
-    'id': id,
-    'executed': true,
-    'content': content,
-  },
-);
+) => _evt('session.tool.success', <String, dynamic>{
+  'sessionID': sessionId,
+  'assistantMessageID': 'msg_a1',
+  'id': id,
+  'executed': true,
+  'content': content,
+});
 
-Map<String, dynamic> _toolFailed(
-  String sessionId,
-  String id,
-  String message,
-) => _evt(
-  'session.tool.failed',
-  <String, dynamic>{
-    'sessionID': sessionId,
-    'assistantMessageID': 'msg_a1',
-    'id': id,
-    'error': <String, dynamic>{'type': 'unknown', 'message': message},
-  },
-);
+Map<String, dynamic> _toolFailed(String sessionId, String id, String message) =>
+    _evt('session.tool.failed', <String, dynamic>{
+      'sessionID': sessionId,
+      'assistantMessageID': 'msg_a1',
+      'id': id,
+      'error': <String, dynamic>{'type': 'unknown', 'message': message},
+    });
 
 /// A one-element Tool.Content[] carrying one text part.
 List<Map<String, dynamic>> _textContent(String text) {
@@ -229,7 +217,7 @@ Map<String, dynamic> _assistantMessage(
     ...toolParts,
   ],
   'finish': <String, dynamic>{'reason': 'stop'},
-  if (tokens != null) 'tokens': tokens,
+  'tokens': ?tokens,
 };
 
 /// A `tool` assistant content part in the v2 message shape: `name` plus
@@ -245,7 +233,7 @@ Map<String, dynamic> _messageToolPart(
   'name': name,
   'state': <String, dynamic>{
     'status': status,
-    if (content != null) 'content': content,
+    'content': ?content,
     if (errorMessage != null)
       'error': <String, dynamic>{'type': 'unknown', 'message': errorMessage},
   },
@@ -272,7 +260,9 @@ void main() {
     test('fresh key: ONE create, registry row saved', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final _ScriptedServer server = _ScriptedServer(<Object>[
-        _json(<String, dynamic>{'data': <String, dynamic>{'id': 'ses_1'}}),
+        _json(<String, dynamic>{
+          'data': <String, dynamic>{'id': 'ses_1'},
+        }),
       ]);
       final OpenCodeServeClient client = OpenCodeServeClient(
         client: server.asClient,
@@ -324,7 +314,9 @@ void main() {
     test('null key: ONE throwaway create, registry stays empty', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final _ScriptedServer server = _ScriptedServer(<Object>[
-        _json(<String, dynamic>{'data': <String, dynamic>{'id': 'ses_1'}}),
+        _json(<String, dynamic>{
+          'data': <String, dynamic>{'id': 'ses_1'},
+        }),
       ]);
       final OpenCodeServeClient client = OpenCodeServeClient(
         client: server.asClient,
@@ -352,7 +344,7 @@ void main() {
     test('happy path: flat text body, live deltas, tool activities', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final _ScriptedServer server = _ScriptedServer(<Object>[
-        _promptEnvelope('msg_u1'),
+        _json(_promptEnvelope('msg_u1')),
         _SseStep(<String>[
           _sseFrame(_connected()),
           _sseFrame(_toolInputStarted('ses_1', 'tool_1', 'bash')),
@@ -436,7 +428,7 @@ void main() {
     test('foreign-session tool events are ignored', () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final _ScriptedServer server = _ScriptedServer(<Object>[
-        _promptEnvelope('msg_u1'),
+        _json(_promptEnvelope('msg_u1')),
         _SseStep(<String>[
           _sseFrame(_connected()),
           // Another client's session on the same bus — dropped before
@@ -474,41 +466,40 @@ void main() {
       expect(outcome.toolActivities, isEmpty);
     });
 
-    test(
-      '404 on the prompt surfaces as LlmException (caller heals)',
-      () async {
-        SharedPreferences.setMockInitialValues(<String, Object>{});
-        final _ScriptedServer server = _ScriptedServer(<Object>[
-          _json(<String, dynamic>{'message': 'session not found'}, status: 404),
-        ]);
-        final OpenCodeServeClient client = OpenCodeServeClient(
-          client: server.asClient,
-        );
+    test('404 on the prompt surfaces as LlmException (caller heals)', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final _ScriptedServer server = _ScriptedServer(<Object>[
+        _json(<String, dynamic>{'message': 'session not found'}, status: 404),
+      ]);
+      final OpenCodeServeClient client = OpenCodeServeClient(
+        client: server.asClient,
+      );
 
-        await expectLater(
-          client.runTurn(config: _config, sessionId: 'ses_dead', text: 'go'),
-          throwsA(
-            isA<LlmException>().having(
-              (LlmException e) => e.statusCode, 'statusCode', 404,
-            ),
+      await expectLater(
+        client.runTurn(config: _config, sessionId: 'ses_dead', text: 'go'),
+        throwsA(
+          isA<LlmException>().having(
+            (LlmException e) => e.statusCode,
+            'statusCode',
+            404,
           ),
-        );
+        ),
+      );
 
-        expect(server.methods, <String>['POST']);
-        expect(
-          server.urls.single,
-          'http://127.0.0.1:4096/api/session/ses_dead/prompt',
-        );
-        _checkAuthOnEvery(server);
-      },
-    );
+      expect(server.methods, <String>['POST']);
+      expect(
+        server.urls.single,
+        'http://127.0.0.1:4096/api/session/ses_dead/prompt',
+      );
+      _checkAuthOnEvery(server);
+    });
 
     test(
       'unhealthy stream: long-poll fallback, message-mined tool parts',
       () async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final _ScriptedServer server = _ScriptedServer(<Object>[
-          _promptEnvelope('msg_u1'),
+          _json(_promptEnvelope('msg_u1')),
           http.Response('event stream unavailable', 500),
           http.Response('', 204), // wait
           _json(<String, dynamic>{
@@ -587,64 +578,61 @@ void main() {
       expect(server.methods, isEmpty);
     });
 
-    test(
-      'tool details: file part skipped, 120 cap, failed detail',
-      () async {
-        SharedPreferences.setMockInitialValues(<String, Object>{});
-        final String longText = 'x' * 200;
-        final List<Map<String, dynamic>> mixed = <Map<String, dynamic>>[
-          <String, dynamic>{
-            'type': 'file',
-            'uri': 'file:///tmp/out.png',
-            'mime': 'image/png',
-            'name': 'out.png',
-          },
-          <String, dynamic>{'type': 'text', 'text': longText},
-        ];
-        final _ScriptedServer server = _ScriptedServer(<Object>[
-          _promptEnvelope('msg_u1'),
-          _SseStep(<String>[
-            _sseFrame(_connected()),
-            _sseFrame(_toolInputStarted('ses_1', 'tool_1', 'bash')),
-            _sseFrame(_toolSuccess('ses_1', 'tool_1', mixed)),
-            _sseFrame(_toolInputStarted('ses_1', 'tool_2', 'edit')),
-            _sseFrame(_toolFailed('ses_1', 'tool_2', 'permission denied')),
-            _sseFrame(_succeeded('ses_1')),
-          ]),
-          _json(<String, dynamic>{
-            'data': <Map<String, dynamic>>[
-              _userMessage('msg_u1', 'do it'),
-              _assistantMessage('msg_a1', 'ok'),
-            ],
-          }),
-        ]);
-        final OpenCodeServeClient client = OpenCodeServeClient(
-          client: server.asClient,
-        );
+    test('tool details: file part skipped, 120 cap, failed detail', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final String longText = 'x' * 200;
+      final List<Map<String, dynamic>> mixed = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'type': 'file',
+          'uri': 'file:///tmp/out.png',
+          'mime': 'image/png',
+          'name': 'out.png',
+        },
+        <String, dynamic>{'type': 'text', 'text': longText},
+      ];
+      final _ScriptedServer server = _ScriptedServer(<Object>[
+        _json(_promptEnvelope('msg_u1')),
+        _SseStep(<String>[
+          _sseFrame(_connected()),
+          _sseFrame(_toolInputStarted('ses_1', 'tool_1', 'bash')),
+          _sseFrame(_toolSuccess('ses_1', 'tool_1', mixed)),
+          _sseFrame(_toolInputStarted('ses_1', 'tool_2', 'edit')),
+          _sseFrame(_toolFailed('ses_1', 'tool_2', 'permission denied')),
+          _sseFrame(_succeeded('ses_1')),
+        ]),
+        _json(<String, dynamic>{
+          'data': <Map<String, dynamic>>[
+            _userMessage('msg_u1', 'do it'),
+            _assistantMessage('msg_a1', 'ok'),
+          ],
+        }),
+      ]);
+      final OpenCodeServeClient client = OpenCodeServeClient(
+        client: server.asClient,
+      );
 
-        final OpenCodeTurnOutcome outcome = await client.runTurn(
-          config: _config,
-          sessionId: 'ses_1',
-          text: 'do it',
-        );
+      final OpenCodeTurnOutcome outcome = await client.runTurn(
+        config: _config,
+        sessionId: 'ses_1',
+        text: 'do it',
+      );
 
-        expect(outcome.content, 'ok');
-        expect(outcome.toolActivities, hasLength(4));
-        // bash started, bash success (file part skipped, first text
-        // part clipped at 120 characters)...
-        expect(outcome.toolActivities[0].tool, 'bash');
-        expect(outcome.toolActivities[0].state, 'started');
-        expect(outcome.toolActivities[1].tool, 'bash');
-        expect(outcome.toolActivities[1].state, 'success');
-        expect(outcome.toolActivities[1].detail, longText.substring(0, 120));
-        // ...edit started, edit failed with the error message.
-        expect(outcome.toolActivities[2].tool, 'edit');
-        expect(outcome.toolActivities[2].state, 'started');
-        expect(outcome.toolActivities[3].tool, 'edit');
-        expect(outcome.toolActivities[3].state, 'failed');
-        expect(outcome.toolActivities[3].detail, 'permission denied');
-      },
-    );
+      expect(outcome.content, 'ok');
+      expect(outcome.toolActivities, hasLength(4));
+      // bash started, bash success (file part skipped, first text
+      // part clipped at 120 characters)...
+      expect(outcome.toolActivities[0].tool, 'bash');
+      expect(outcome.toolActivities[0].state, 'started');
+      expect(outcome.toolActivities[1].tool, 'bash');
+      expect(outcome.toolActivities[1].state, 'success');
+      expect(outcome.toolActivities[1].detail, longText.substring(0, 120));
+      // ...edit started, edit failed with the error message.
+      expect(outcome.toolActivities[2].tool, 'edit');
+      expect(outcome.toolActivities[2].state, 'started');
+      expect(outcome.toolActivities[3].tool, 'edit');
+      expect(outcome.toolActivities[3].state, 'failed');
+      expect(outcome.toolActivities[3].detail, 'permission denied');
+    });
   });
 
   group('session control', () {

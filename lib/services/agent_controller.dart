@@ -2476,6 +2476,7 @@ class ChatController extends Notifier<ChatState> {
       );
       _sync(run);
     }
+
     while (true) {
       try {
         // v1.57.0 — EXECUTION mode: with the OpenCode Serve engine active
@@ -2494,6 +2495,7 @@ class ChatController extends Notifier<ChatState> {
           );
           if (executed != null) return executed;
         }
+
         return await ref
             .read(llmClientProvider)
             .complete(
@@ -2663,10 +2665,7 @@ class ChatController extends Notifier<ChatState> {
         final String line = strings.notifStep(seenSteps, 'opencode');
         unawaited(background.updateStatus(line));
         unawaited(
-          background.updateSessionStatus(
-            sessionId: run.sessionId,
-            text: line,
-          ),
+          background.updateSessionStatus(sessionId: run.sessionId, text: line),
         );
       },
     );
@@ -2689,9 +2688,9 @@ class ChatController extends Notifier<ChatState> {
           content: approval == null
               ? '${body()}\n\nApproval required.'
               : '${body()}\n\nApproval required.\n'
-                  'Action: ${approval.action}\n'
-                  'Consequences: ${approval.consequences}\n'
-                  'Reply approve or deny.',
+                    'Action: ${approval.action}\n'
+                    'Consequences: ${approval.consequences}\n'
+                    'Reply approve or deny.',
         );
       case OpenCodeTaskStatus.aborted:
         throw const LlmAbortedException('');

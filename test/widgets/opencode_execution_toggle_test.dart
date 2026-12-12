@@ -88,10 +88,7 @@ void main() {
   testWidgets('other engines never show the execution controls', (
     WidgetTester tester,
   ) async {
-    await openSettings(
-      tester,
-      settings: AppSettings(engine: LlmEngine.openai),
-    );
+    await openSettings(tester, settings: AppSettings(engine: LlmEngine.openai));
 
     // The whole section is gated on the engine: neither control is
     // ever built (skipOffstage false also covers never-built lazy

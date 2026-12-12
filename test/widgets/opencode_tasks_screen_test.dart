@@ -262,6 +262,13 @@ void main() {
   testWidgets('expanding a completed card shows journal and artifacts', (
     WidgetTester tester,
   ) async {
+    // The whole 3-card list otherwise barely exceeds the default
+    // 600px-tall surface, leaving the list with no scroll extent: the
+    // artifact section below the fold would never be built and no
+    // amount of dragging could reveal it. A taller surface keeps the
+    // entire expanded card on screen instead.
+    await tester.binding.setSurfaceSize(const Size(800, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     _seedTasks(<OpenCodeTaskRecord>[
       _completedTask(),
       _approvalTask(),
@@ -320,10 +327,7 @@ void main() {
     await scrollToKey(tester, const Key('opencode-task-card-task-pending'));
     await tester.tap(taskCard('task-pending'));
     await settle(tester);
-    await scrollToKey(
-      tester,
-      const Key('opencode-task-run-btn-task-pending'),
-    );
+    await scrollToKey(tester, const Key('opencode-task-run-btn-task-pending'));
     expect(taskBtn('task-pending', 'run'), findsOneWidget);
     expect(
       taskBtn('task-pending', 'approve', skipOffstage: false),
@@ -339,16 +343,10 @@ void main() {
     await scrollToKey(tester, const Key('opencode-task-card-task-done'));
     await tester.tap(taskCard('task-done'));
     await settle(tester);
-    await scrollToKey(
-      tester,
-      const Key('opencode-task-delete-btn-task-done'),
-    );
+    await scrollToKey(tester, const Key('opencode-task-delete-btn-task-done'));
     expect(taskBtn('task-done', 'delete'), findsOneWidget);
     expect(taskBtn('task-done', 'run', skipOffstage: false), findsNothing);
-    expect(
-      taskBtn('task-done', 'approve', skipOffstage: false),
-      findsNothing,
-    );
+    expect(taskBtn('task-done', 'approve', skipOffstage: false), findsNothing);
     expect(taskBtn('task-done', 'deny', skipOffstage: false), findsNothing);
   });
 
@@ -366,10 +364,7 @@ void main() {
     await scrollToKey(tester, const Key('opencode-task-card-task-done'));
     await tester.tap(taskCard('task-done'));
     await settle(tester);
-    await scrollToKey(
-      tester,
-      const Key('opencode-task-delete-btn-task-done'),
-    );
+    await scrollToKey(tester, const Key('opencode-task-delete-btn-task-done'));
     await tester.tap(taskBtn('task-done', 'delete'));
     await settle(tester);
 
@@ -377,8 +372,7 @@ void main() {
     expect(taskCard('task-done'), findsNothing);
     // …and the row is gone from the persisted store: a FRESH
     // repository view re-reads the mock prefs the removal wrote.
-    final OpenCodeTaskRepository fresh =
-        await OpenCodeTaskRepository.create();
+    final OpenCodeTaskRepository fresh = await OpenCodeTaskRepository.create();
     final List<OpenCodeTaskRecord> rows = await fresh.list();
     final List<String> ids = <String>[
       for (final OpenCodeTaskRecord row in rows) row.id,

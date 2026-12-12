@@ -48,62 +48,54 @@ Map<String, dynamic> _connected() => <String, dynamic>{
   'data': <String, dynamic>{'timestamp': '2026-02-01T00:00:00.000Z'},
 };
 
-Map<String, dynamic> _started(String sessionId) =>
-    _evt('session.execution.started', <String, dynamic>{
-      'sessionID': sessionId,
-    });
+Map<String, dynamic> _started(String sessionId) => _evt(
+  'session.execution.started',
+  <String, dynamic>{'sessionID': sessionId},
+);
 
 Map<String, dynamic> _delta(String sessionId, String text) => _evt(
   'session.text.delta',
   <String, dynamic>{'sessionID': sessionId, 'delta': text},
 );
 
-Map<String, dynamic> _succeeded(String sessionId) =>
-    _evt('session.execution.succeeded', <String, dynamic>{
-      'sessionID': sessionId,
-    });
+Map<String, dynamic> _succeeded(String sessionId) => _evt(
+  'session.execution.succeeded',
+  <String, dynamic>{'sessionID': sessionId},
+);
 
 Map<String, dynamic> _toolInputStarted(
   String sessionId,
   String id,
   String name,
-) => _evt(
-  'session.tool.input.started',
-  <String, dynamic>{
-    'sessionID': sessionId,
-    'assistantMessageID': 'msg_a1',
-    'id': id,
-    'name': name,
-  },
-);
+) => _evt('session.tool.input.started', <String, dynamic>{
+  'sessionID': sessionId,
+  'assistantMessageID': 'msg_a1',
+  'id': id,
+  'name': name,
+});
 
 Map<String, dynamic> _toolSuccess(
   String sessionId,
   String id,
   List<Map<String, dynamic>> content,
-) => _evt(
-  'session.tool.success',
-  <String, dynamic>{
-    'sessionID': sessionId,
-    'assistantMessageID': 'msg_a1',
-    'id': id,
-    'executed': true,
-    'content': content,
-  },
-);
+) => _evt('session.tool.success', <String, dynamic>{
+  'sessionID': sessionId,
+  'assistantMessageID': 'msg_a1',
+  'id': id,
+  'executed': true,
+  'content': content,
+});
 
-List<Map<String, dynamic>> _textContent(String text) =>
-    <Map<String, dynamic>>[
-      <String, dynamic>{'type': 'text', 'text': text},
-    ];
+List<Map<String, dynamic>> _textContent(String text) => <Map<String, dynamic>>[
+  <String, dynamic>{'type': 'text', 'text': text},
+];
 
-Map<String, dynamic> _userMessage(String id, String text) =>
-    <String, dynamic>{
-      'id': id,
-      'time': <String, dynamic>{'created': '2026-02-01T00:00:00.000Z'},
-      'text': text,
-      'type': 'user',
-    };
+Map<String, dynamic> _userMessage(String id, String text) => <String, dynamic>{
+  'id': id,
+  'time': <String, dynamic>{'created': '2026-02-01T00:00:00.000Z'},
+  'text': text,
+  'type': 'user',
+};
 
 Map<String, dynamic> _assistantMessage(String id, String text) =>
     <String, dynamic>{
@@ -258,9 +250,11 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final _ScriptedServer server = _ScriptedServer(<Object>[
       // ensureSession: fresh conversation key → ONE untitled create.
-      _json(<String, dynamic>{'data': <String, dynamic>{'id': 'ses_exec'}}),
+      _json(<String, dynamic>{
+        'data': <String, dynamic>{'id': 'ses_exec'},
+      }),
       // Turn 1 prompt: the runner prepends the ZAGENTS protocol header.
-      _promptEnvelope('msg_u1'),
+      _json(_promptEnvelope('msg_u1')),
       // The live bus: a bash tool runs, a delta streams, the run ends.
       _SseStep(<String>[
         _sseFrame(_connected()),
@@ -285,7 +279,10 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         dir: tempDir,
-        llm: OpenCodeServeClient(client: server.asClient),
+        llm: OpenCodeServeClient(
+          client: server.asClient,
+          offloadIsolate: false,
+        ),
         settings: _settings(opencodeExecutionMode: true),
         onContainer: (ProviderContainer c) => container = c,
       ),
@@ -302,6 +299,10 @@ void main() {
       EnginePhase.sendSemanticsUpdate,
       const Duration(seconds: 15),
     );
+    // Flush the follower's orphaned abort-poll timer (a Future.any
+    // delayed that the terminal event beat — it fires harmlessly but
+    // must not outlive the test).
+    await tester.pump(const Duration(seconds: 3));
 
     // The runner path on the wire: create, protocol prompt, event bus,
     // ONE message read — in that order.
@@ -330,8 +331,10 @@ void main() {
     final _ScriptedServer server = _ScriptedServer(<Object>[
       // The NORMAL persistent-session flow: untitled create → prompt →
       // live stream → message read.
-      _json(<String, dynamic>{'data': <String, dynamic>{'id': 'ses_chat'}}),
-      _promptEnvelope('msg_u1'),
+      _json(<String, dynamic>{
+        'data': <String, dynamic>{'id': 'ses_chat'},
+      }),
+      _json(_promptEnvelope('msg_u1')),
       _SseStep(<String>[
         _sseFrame(_connected()),
         _sseFrame(_started('ses_chat')),
@@ -350,7 +353,10 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         dir: tempDir,
-        llm: OpenCodeServeClient(client: server.asClient),
+        llm: OpenCodeServeClient(
+          client: server.asClient,
+          offloadIsolate: false,
+        ),
         settings: _settings(opencodeExecutionMode: false),
         onContainer: (ProviderContainer c) => container = c,
       ),
@@ -367,6 +373,7 @@ void main() {
       EnginePhase.sendSemanticsUpdate,
       const Duration(seconds: 15),
     );
+    await tester.pump(const Duration(seconds: 3));
 
     // The plain path: the persistent-session prompt is the LAST user
     // message's bare text — the runner's protocol-header prompt (and

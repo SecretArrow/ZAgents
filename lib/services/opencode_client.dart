@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate' show Isolate;
 
 import 'package:http/http.dart' as http;
 
@@ -460,13 +461,31 @@ class OpenCodeServeClient extends LlmClient {
   // `_injected` below — one parameter, two destinations, so it cannot be
   // a plain super parameter.
   // ignore: use_super_parameters
-  OpenCodeServeClient({http.Client? client})
+  OpenCodeServeClient({http.Client? client, bool offloadIsolate = true})
     : _injected = client,
+      // `offloadIsolate` cannot be an initializing formal: the parameter
+      // stays publicly named while the field is private.
+      // ignore: prefer_initializing_formals
+      _offloadIsolate = offloadIsolate,
       super(client: client);
 
   /// Mirrors the base class's private injected-transport field so this
   /// transport reuses the same test double across all of its requests.
   final http.Client? _injected;
+
+  /// v1.57.0 — when true (production) the JSON bodies are encoded inside
+  /// `Isolate.run` exactly like the other transports; widget tests run
+  /// inside a fake-async zone where spawned isolates never complete, so
+  /// the harness passes false and keeps the encoding inline (the same
+  /// seam `ChatStore`/`BackupService` expose for their off-UI-isolate
+  /// work).
+  final bool _offloadIsolate;
+
+  /// The JSON encoding of a request body, off the UI isolate in
+  /// production, inline under the widget-test harness.
+  Future<String> _encodeBody(Map<String, dynamic> body) => _offloadIsolate
+      ? Isolate.run(() => jsonEncode(body))
+      : Future<String>.value(jsonEncode(body));
 
   /// Per-request timeout for the short endpoints (session create,
   /// prompt, model reconcile, message reads, interrupt, delete, info).
@@ -645,12 +664,10 @@ class OpenCodeServeClient extends LlmClient {
     final http.Client effective = callClient ?? _clientForCall();
     final bool ownsClient = callClient == null && _injected == null;
     try {
-      final OpenCodeModelRef? modelRef = tryParseOpenCodeModelRef(
-        config.model,
-      );
+      final OpenCodeModelRef? modelRef = tryParseOpenCodeModelRef(config.model);
       final String key = conversationKey ?? '';
       if (key.trim().isEmpty) {
-        return _createSession(
+        return await _createSession(
           effective,
           base: base,
           password: config.apiKey,
@@ -753,18 +770,17 @@ class OpenCodeServeClient extends LlmClient {
     required String sessionId,
     http.Client? callClient,
   }) async {
-    await _interruptOrDelete(
-      config,
-      callClient,
-      (http.Client effective, String base) async {
-        await _post(
-          effective,
-          Uri.parse('$base/api/session/$sessionId/interrupt'),
-          base: base,
-          password: config.apiKey,
-        );
-      },
-    );
+    await _interruptOrDelete(config, callClient, (
+      http.Client effective,
+      String base,
+    ) async {
+      await _post(
+        effective,
+        Uri.parse('$base/api/session/$sessionId/interrupt'),
+        base: base,
+        password: config.apiKey,
+      );
+    });
   }
 
   /// v1.57.0 — deletes [sessionId] outright (`DELETE
@@ -777,18 +793,17 @@ class OpenCodeServeClient extends LlmClient {
     required String sessionId,
     http.Client? callClient,
   }) async {
-    await _interruptOrDelete(
-      config,
-      callClient,
-      (http.Client effective, String base) async {
-        await _delete(
-          effective,
-          Uri.parse('$base/api/session/$sessionId'),
-          base: base,
-          password: config.apiKey,
-        );
-      },
-    );
+    await _interruptOrDelete(config, callClient, (
+      http.Client effective,
+      String base,
+    ) async {
+      await _delete(
+        effective,
+        Uri.parse('$base/api/session/$sessionId'),
+        base: base,
+        password: config.apiKey,
+      );
+    });
   }
 
   /// Shared one-request plumbing for [interruptSession] and
@@ -1309,9 +1324,7 @@ class OpenCodeServeClient extends LlmClient {
       await _post(
         callClient,
         Uri.parse('$base/api/session/${entry.sessionId}/model'),
-        body: await encodeBodyOffIsolate(<String, dynamic>{
-          'model': modelRef.toJson(),
-        }),
+        body: await _encodeBody(<String, dynamic>{'model': modelRef.toJson()}),
         base: base,
         password: password,
       );
@@ -1397,7 +1410,7 @@ class OpenCodeServeClient extends LlmClient {
     final http.Response response = await _post(
       callClient,
       Uri.parse('$base/api/session'),
-      body: await encodeBodyOffIsolate(body),
+      body: await _encodeBody(body),
       base: base,
       password: password,
     );
@@ -1425,7 +1438,7 @@ class OpenCodeServeClient extends LlmClient {
     final http.Response response = await _post(
       callClient,
       Uri.parse('$base/api/session/$sessionId/prompt'),
-      body: await encodeBodyOffIsolate(body),
+      body: await _encodeBody(body),
       base: base,
       password: password,
     );
@@ -1457,6 +1470,7 @@ class OpenCodeServeClient extends LlmClient {
   /// then simply waits another round.
   Future<List<Map<String, dynamic>>> _readMessages(
     http.Client callClient, {
+    // probe
     required String base,
     required String password,
     required String sessionId,
@@ -1603,17 +1617,19 @@ class OpenCodeServeClient extends LlmClient {
       cancelOnError: true,
     );
     try {
-      return await follower.run(
+      final _SseOutcome outcome = await follower.run(
         shouldAbort: shouldAbort,
         fastProbe: fastProbe,
         deadline: deadline,
       );
+      return outcome;
     } finally {
-      try {
-        await subscription.cancel();
-      } catch (_) {
-        // Never let cleanup mask the verdict.
-      }
+      // v1.57.0 — best-effort release: the cancel future must NEVER gate
+      // the turn's answer read. A stream controller that delivers its
+      // done event lazily (as observed under the widget tests' fake
+      // async zone, where it never lands at all) would otherwise stall
+      // the turn forever — production's real event loop hides the trap.
+      unawaited(subscription.cancel().catchError((Object _) {}));
     }
   }
 

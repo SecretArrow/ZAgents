@@ -1,4 +1,6 @@
 /// v1.57.0 — the EXECUTION engine for OpenCode Serve tasks.
+library;
+
 ///
 /// [OpenCodeTaskRunner.run] drives ONE delegated objective through a
 /// server-owned session, turn after turn, until the executing agent
@@ -52,7 +54,8 @@ const int _kApprovalSummaryCap = 300;
 /// The short continuation prompt for every turn after the first: the
 /// protocol rules and the objective already sit in the session's
 /// server-side context.
-const String _kContinuePrompt = 'Continue working toward the '
+const String _kContinuePrompt =
+    'Continue working toward the '
     'objective. Remember the final-message marker rules.';
 
 DateTime _defaultClock() => DateTime.now();
@@ -129,18 +132,19 @@ class OpenCodeTaskRunner {
     // The original task's approval — the decision text quotes it, even
     // though the record below drops it immediately.
     final OpenCodeApprovalRequest? resumeApproval = task.approval;
-    OpenCodeApprovalDecision? resumeDecision =
-        resumeApproval != null ? approvalDecision : null;
+    OpenCodeApprovalDecision? resumeDecision = resumeApproval != null
+        ? approvalDecision
+        : null;
 
     OpenCodeTaskRecord record = task;
     if (resumeDecision != null) {
       record = record.clearApproval().withLog(
-            OpenCodeTaskLogEntry(
-              level: OpenCodeTaskLogLevel.approval,
-              message: 'approval decided: ${resumeDecision.name}',
-              at: clock(),
-            ),
-          );
+        OpenCodeTaskLogEntry(
+          level: OpenCodeTaskLogLevel.approval,
+          message: 'approval decided: ${resumeDecision.name}',
+          at: clock(),
+        ),
+      );
       record = await commit(record);
     }
 
@@ -345,16 +349,13 @@ class OpenCodeTaskRunner {
 
     // Budget exhausted without a marker: blocked, in the user's words.
     record = await commit(
-      record.copyWith(
-        status: OpenCodeTaskStatus.blocked,
-        finishedAt: clock(),
-      ),
+      record.copyWith(status: OpenCodeTaskStatus.blocked, finishedAt: clock()),
     );
     return _resultOf(
       record,
       OpenCodeTaskStatus.blocked,
       'step budget (${record.maxSteps}) exhausted before the objective '
-          'was reported complete',
+      'was reported complete',
     );
   }
 
@@ -446,7 +447,7 @@ String _approvalDecisionPrompt(
   }
 }
 
-/// One journal line per observed tool execution: '<tool>: <state>',
+/// One journal line per observed tool execution: '`<tool>: <state>`',
 /// plus the detail suffix when the server attached one.
 String _toolLine(OpenCodeToolActivity activity) {
   final String detail = activity.detail ?? '';
@@ -472,11 +473,10 @@ OpenCodeTaskResult _resultOf(
   OpenCodeTaskStatus status,
   String summary, {
   String lastTurnContent = '',
-}) =>
-    OpenCodeTaskResult(
-      status: status,
-      summary: summary,
-      turns: record.completedSteps,
-      artifacts: record.artifacts,
-      lastTurnContent: lastTurnContent,
-    );
+}) => OpenCodeTaskResult(
+  status: status,
+  summary: summary,
+  turns: record.completedSteps,
+  artifacts: record.artifacts,
+  lastTurnContent: lastTurnContent,
+);

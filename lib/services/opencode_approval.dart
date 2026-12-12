@@ -1,5 +1,7 @@
 /// v1.57.0 — approval protocol detector for OpenCode Serve EXECUTION
 /// mode: PURE parsing of the ZAGENTS marker protocol.
+library;
+
 ///
 /// The task runner PREPENDS [openCodeTaskProtocolHeader] to every
 /// objective so the executing agent knows the protocol, then scans each

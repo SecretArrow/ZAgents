@@ -15,6 +15,7 @@
 ///   the user's approval for a consequential action.
 /// - NOTHING here simulates execution: every status transition is driven by
 ///   real HTTP responses or SSE events from the server.
+library;
 
 /// Lifecycle of an execution task.
 enum OpenCodeTaskStatus {
@@ -58,12 +59,12 @@ OpenCodeTaskStatus openCodeTaskStatusFromName(String? name) {
 extension OpenCodeTaskStatusX on OpenCodeTaskStatus {
   /// The run is over for good (no resume possible).
   bool get isTerminal => switch (this) {
-        OpenCodeTaskStatus.completed ||
-        OpenCodeTaskStatus.blocked ||
-        OpenCodeTaskStatus.failed ||
-        OpenCodeTaskStatus.aborted => true,
-        _ => false,
-      };
+    OpenCodeTaskStatus.completed ||
+    OpenCodeTaskStatus.blocked ||
+    OpenCodeTaskStatus.failed ||
+    OpenCodeTaskStatus.aborted => true,
+    _ => false,
+  };
 
   /// A start/continue call makes sense for this status.
   bool get isResumable => !isTerminal;
@@ -94,11 +95,11 @@ class OpenCodeToolActivity {
   final DateTime? at;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'tool': tool,
-        'state': state,
-        if (detail != null) 'detail': detail,
-        if (at != null) 'at': at!.toIso8601String(),
-      };
+    'tool': tool,
+    'state': state,
+    if (detail != null) 'detail': detail,
+    if (at != null) 'at': at!.toIso8601String(),
+  };
 
   factory OpenCodeToolActivity.fromJson(Map<String, dynamic> json) =>
       OpenCodeToolActivity(
@@ -133,10 +134,10 @@ class OpenCodeTaskLogEntry {
   final DateTime? at;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'level': level.name,
-        'message': message,
-        if (at != null) 'at': at!.toIso8601String(),
-      };
+    'level': level.name,
+    'message': message,
+    if (at != null) 'at': at!.toIso8601String(),
+  };
 
   factory OpenCodeTaskLogEntry.fromJson(Map<String, dynamic> json) =>
       OpenCodeTaskLogEntry(
@@ -163,8 +164,10 @@ class OpenCodeApprovalRequest {
   /// What happens if it is approved — the consequences the agent stated.
   final String consequences;
 
-  Map<String, dynamic> toJson() =>
-      <String, dynamic>{'action': action, 'consequences': consequences};
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'action': action,
+    'consequences': consequences,
+  };
 
   factory OpenCodeApprovalRequest.fromJson(Map<String, dynamic> json) =>
       OpenCodeApprovalRequest(
@@ -235,7 +238,7 @@ class OpenCodeTaskRecord {
   /// The user's objective, verbatim.
   final String objective;
 
-  /// Registry key for the server session — 'task-<id>' for screen tasks,
+  /// Registry key for the server session — `task-<id>` for screen tasks,
   /// or the chat's sessionId when execution mode runs inside a chat.
   final String conversationKey;
 
@@ -271,26 +274,26 @@ class OpenCodeTaskRecord {
   final DateTime? finishedAt;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'objective': objective,
-        'conversationKey': conversationKey,
-        if (sessionId != null) 'sessionId': sessionId,
-        'status': status.name,
-        'maxSteps': maxSteps,
-        'completedSteps': completedSteps,
-        'logs': <Map<String, dynamic>>[
-          for (final OpenCodeTaskLogEntry l in logs) l.toJson(),
-        ],
-        'artifacts': artifacts,
-        if (approval != null) 'approval': approval!.toJson(),
-        if (providerId != null) 'providerId': providerId,
-        if (modelId != null) 'modelId': modelId,
-        if (error != null) 'error': error,
-        if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
-        if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
-        if (startedAt != null) 'startedAt': startedAt!.toIso8601String(),
-        if (finishedAt != null) 'finishedAt': finishedAt!.toIso8601String(),
-      };
+    'id': id,
+    'objective': objective,
+    'conversationKey': conversationKey,
+    if (sessionId != null) 'sessionId': sessionId,
+    'status': status.name,
+    'maxSteps': maxSteps,
+    'completedSteps': completedSteps,
+    'logs': <Map<String, dynamic>>[
+      for (final OpenCodeTaskLogEntry l in logs) l.toJson(),
+    ],
+    'artifacts': artifacts,
+    if (approval != null) 'approval': approval!.toJson(),
+    if (providerId != null) 'providerId': providerId,
+    if (modelId != null) 'modelId': modelId,
+    if (error != null) 'error': error,
+    if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+    if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
+    if (startedAt != null) 'startedAt': startedAt!.toIso8601String(),
+    if (finishedAt != null) 'finishedAt': finishedAt!.toIso8601String(),
+  };
 
   /// Tolerant decode: a damaged row degrades field-by-field instead of
   /// throwing; a missing id/objective/conversationKey yields the empty
@@ -307,10 +310,7 @@ class OpenCodeTaskRecord {
         logs: _readList(json['logs'])
             .map(OpenCodeTaskLogEntry.fromJson)
             .toList(growable: false),
-        artifacts: <String>[
-          for (final dynamic a in _readList(json['artifacts']))
-            if (a is String && a.isNotEmpty) a,
-        ],
+        artifacts: _readStringList(json['artifacts']),
         approval: json['approval'] is Map<String, dynamic>
             ? OpenCodeApprovalRequest.fromJson(
                 json['approval'] as Map<String, dynamic>,
@@ -327,13 +327,10 @@ class OpenCodeTaskRecord {
 
   /// Appends a log line (cap applied) — returns a NEW record.
   OpenCodeTaskRecord withLog(OpenCodeTaskLogEntry entry) {
-    final List<OpenCodeTaskLogEntry> kept =
-        logs.length >= kOpenCodeTaskLogCap
-            ? logs.sublist(logs.length - kOpenCodeTaskLogCap + 1)
-            : logs;
-    return _scoped(
-      logs: <OpenCodeTaskLogEntry>[...kept, entry],
-    );
+    final List<OpenCodeTaskLogEntry> kept = logs.length >= kOpenCodeTaskLogCap
+        ? logs.sublist(logs.length - kOpenCodeTaskLogCap + 1)
+        : logs;
+    return _scoped(logs: <OpenCodeTaskLogEntry>[...kept, entry]);
   }
 
   /// Merges new artifact paths (de-duplicated, order preserved).
@@ -367,21 +364,20 @@ class OpenCodeTaskRecord {
     DateTime? startedAt,
     DateTime? finishedAt,
     String? objective,
-  }) =>
-      _scoped(
-        sessionId: sessionId,
-        status: status,
-        maxSteps: maxSteps,
-        completedSteps: completedSteps,
-        providerId: providerId,
-        modelId: modelId,
-        error: error,
-        createdAt: createdAt,
-        updatedAt: updatedAt,
-        startedAt: startedAt,
-        finishedAt: finishedAt,
-        objective: objective,
-      );
+  }) => _scoped(
+    sessionId: sessionId,
+    status: status,
+    maxSteps: maxSteps,
+    completedSteps: completedSteps,
+    providerId: providerId,
+    modelId: modelId,
+    error: error,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    startedAt: startedAt,
+    finishedAt: finishedAt,
+    objective: objective,
+  );
 
   // The single rebuild point — every helper above funnels here.
   OpenCodeTaskRecord _scoped({
@@ -401,30 +397,27 @@ class OpenCodeTaskRecord {
     DateTime? startedAt,
     DateTime? finishedAt,
     String? objective,
-  }) =>
-      OpenCodeTaskRecord(
-        id: id,
-        objective: objective ?? this.objective,
-        conversationKey: conversationKey,
-        sessionId: sessionId ?? this.sessionId,
-        status: status ?? this.status,
-        maxSteps: maxSteps ?? this.maxSteps,
-        completedSteps: completedSteps ?? this.completedSteps,
-        logs: logs ?? this.logs,
-        artifacts: artifacts ?? this.artifacts,
-        approval: useClearApproval
-            ? null
-            : (approval is OpenCodeApprovalRequest
-                ? approval as OpenCodeApprovalRequest
-                : this.approval),
-        providerId: providerId ?? this.providerId,
-        modelId: modelId ?? this.modelId,
-        error: error ?? this.error,
-        createdAt: createdAt ?? this.createdAt,
-        updatedAt: updatedAt ?? this.updatedAt,
-        startedAt: startedAt ?? this.startedAt,
-        finishedAt: finishedAt ?? this.finishedAt,
-      );
+  }) => OpenCodeTaskRecord(
+    id: id,
+    objective: objective ?? this.objective,
+    conversationKey: conversationKey,
+    sessionId: sessionId ?? this.sessionId,
+    status: status ?? this.status,
+    maxSteps: maxSteps ?? this.maxSteps,
+    completedSteps: completedSteps ?? this.completedSteps,
+    logs: logs ?? this.logs,
+    artifacts: artifacts ?? this.artifacts,
+    approval: useClearApproval
+        ? null
+        : (approval is OpenCodeApprovalRequest ? approval : this.approval),
+    providerId: providerId ?? this.providerId,
+    modelId: modelId ?? this.modelId,
+    error: error ?? this.error,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    startedAt: startedAt ?? this.startedAt,
+    finishedAt: finishedAt ?? this.finishedAt,
+  );
 }
 
 String? _readString(dynamic value) => value is String ? value : null;
@@ -437,6 +430,17 @@ List<Map<String, dynamic>> _readList(dynamic value) {
   return <Map<String, dynamic>>[
     for (final dynamic e in value)
       if (e is Map<String, dynamic>) e,
+  ];
+}
+
+/// The string-list decode: non-string entries and a non-list payload
+/// degrade to the entries that DO read as non-empty strings — the
+/// artifact trail must survive a damaged store without ever throwing.
+List<String> _readStringList(dynamic value) {
+  if (value is! List) return const <String>[];
+  return <String>[
+    for (final dynamic e in value)
+      if (e is String && e.isNotEmpty) e,
   ];
 }
 

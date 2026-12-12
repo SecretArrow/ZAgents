@@ -10,8 +10,8 @@ void main() {
       );
 
       expect(request, isNotNull);
-      expect(request!.action, 'send the invoice email');
-      expect(request!.consequences, 'customer is billed');
+      expect(request?.action, 'send the invoice email');
+      expect(request?.consequences, 'customer is billed');
     });
 
     test('trims segments and keeps the first marker line found', () {
@@ -22,8 +22,8 @@ void main() {
       );
 
       expect(request, isNotNull);
-      expect(request!.action, 'push to prod');
-      expect(request!.consequences, 'users see it');
+      expect(request?.action, 'push to prod');
+      expect(request?.consequences, 'users see it');
     });
 
     test('a marker line without a pipe degrades to null', () {
