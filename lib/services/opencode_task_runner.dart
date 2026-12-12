@@ -29,6 +29,7 @@ import 'opencode_approval.dart';
 import 'opencode_client.dart';
 import 'opencode_session_registry.dart';
 import 'opencode_task_model.dart';
+import 'opencode_task_repository.dart';
 
 /// The user's answer to an awaiting-approval pause — handed back to
 /// [OpenCodeTaskRunner.run] to resume the run from its decision.

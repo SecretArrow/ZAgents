@@ -1048,6 +1048,7 @@ class OpenCodeServeClient extends LlmClient {
       sessionId: sessionId,
       tap: tap,
       toolTap: toolTap,
+      shouldAbort: shouldAbort,
       fastProbe: () => _probeForEarlyAnswer(
         callClient,
         base: base,

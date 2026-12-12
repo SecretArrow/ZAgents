@@ -22,7 +22,7 @@ http.Response _json(Object body, {int status = 200}) => http.Response(
 
 /// A raw-bytes scripted response.
 http.Response _bytes(List<int> body, {int status = 200}) =>
-    http.Response.fromList(body, status);
+    http.Response.bytes(body, status);
 
 /// Case-insensitive header lookup, as the request was actually sent.
 String? _header(http.Request request, String name) {
