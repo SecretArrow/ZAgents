@@ -10,7 +10,11 @@ import '../../models/models.dart';
 import '../../services/agent_controller.dart'
     show ChatState, ConfirmationRequest, ModuleSetupRequest;
 import '../../services/voice_call_controller.dart'
-    show VoiceCallController, VoiceCallPhase, VoiceCallState;
+    show
+        VoiceCallController,
+        VoiceCallPhase,
+        VoiceCallState,
+        voiceCallControllerProvider;
 import '../theme.dart';
 import '../widgets/agent_toggle.dart';
 import '../widgets/chat_body.dart';
@@ -236,7 +240,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 tooltip: voiceCallActive
                     ? strings.voiceEntryEndCall
                     : strings.voiceEntryCall,
-                onPressed: () => _toggleVoiceCall(),
+                onPressed: _toggleVoiceCall,
               ),
             IconButton(
               icon: const Icon(Icons.settings_outlined),

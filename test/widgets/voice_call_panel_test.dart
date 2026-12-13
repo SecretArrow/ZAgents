@@ -32,7 +32,7 @@ import '../../test/support/test_doubles.dart'
 ///    page itself) never leaves the screen, no route is pushed;
 ///  * an ordinary Indonesian turn: user message + reply land in the
 ///    open chat, the reply is spoken, the system prompt carries the
- *    voice reply directive, and the mic re-aims to id_ID;
+///    voice reply directive, and the mic re-aims to id_ID;
 ///  * AI processing (default ON): the raw transcript is refined by the
 ///    provider first (call 1), the cleaned text is what lands in the
 ///    chat (call 2);
@@ -552,7 +552,7 @@ class _GatedTurnLlm implements LlmClient {
 
   /// Every wire captured, in call order.
   final List<List<Map<String, dynamic>>> calls =
-      <List<Map<String, dynamic>>[];
+      <List<Map<String, dynamic>>>[];
 
   final Completer<void> _first = Completer<void>();
   bool _released = false;
