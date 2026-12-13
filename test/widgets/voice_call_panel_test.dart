@@ -8,7 +8,8 @@ import 'package:flutter_tts/flutter_tts.dart' show FlutterTts;
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:zagents/di.dart' show chatControllerProvider;
+import 'package:zagents/di.dart'
+    show chatControllerProvider, chatStoreProvider;
 import 'package:zagents/main.dart' show ZAgentsApp;
 import 'package:zagents/models/models.dart' show AppSettings, ChatMessage, Role;
 import 'package:zagents/services/llm_client.dart'
@@ -18,7 +19,7 @@ import 'package:zagents/services/voice_stt_service.dart';
 import 'package:zagents/services/voice_tts_service.dart';
 
 import '../../test/support/test_doubles.dart'
-    show ScriptedLlmClient, testOverrides;
+    show InMemoryChatStore, ScriptedLlmClient, testOverrides;
 
 /// v1.59.0 chat-anchored voice call — the panel lives INSIDE the open
 /// chat page (never a pushed route), every utterance is written into the
@@ -76,6 +77,12 @@ void main() {
           settings: settings ?? defaultSettings(),
           writeScreenshots: false,
         ),
+        // The real ChatStore's disk IO parks the whole chat pipeline
+        // chain (adoption reads, final persists) on the REAL event
+        // loop, which a fake-async widget test never drains
+        // deterministically — the in-memory double (built for exactly
+        // this) makes every send/adopt/persist resolve in microtasks.
+        chatStoreProvider.overrideWithValue(InMemoryChatStore()),
         voiceSttServiceProvider.overrideWithValue(VoiceSttService(engine: stt)),
         voiceTtsServiceProvider.overrideWithValue(VoiceTtsService(engine: tts)),
       ],
