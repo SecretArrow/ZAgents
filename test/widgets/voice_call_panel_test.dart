@@ -221,72 +221,65 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a continuous call: the mic re-arms after every utterance, never '
-    'hears itself, and a second turn runs — only hang-up stops it',
-    (WidgetTester tester) async {
-      final ScriptedLlmClient llm = ScriptedLlmClient(<AssistantTurn>[
-        AssistantTurn(content: 'Baik, saya buatkan.'),
-        AssistantTurn(content: 'Sama-sama.'),
-      ]);
-      await tester.pumpWidget(wrap(llm: llm));
-      await tester.pump();
-      await captureContainer(tester);
-      await startCall(tester);
+  testWidgets('a continuous call: the mic re-arms after every utterance, never '
+      'hears itself, and a second turn runs — only hang-up stops it', (
+    WidgetTester tester,
+  ) async {
+    final ScriptedLlmClient llm = ScriptedLlmClient(<AssistantTurn>[
+      AssistantTurn(content: 'Baik, saya buatkan.'),
+      AssistantTurn(content: 'Sama-sama.'),
+    ]);
+    await tester.pumpWidget(wrap(llm: llm));
+    await tester.pump();
+    await captureContainer(tester);
+    await startCall(tester);
 
-      // Turn 1: utterance → written into the open chat → reply spoken.
-      stt.emitResult(stt.resultOf('Tolong buatkan aplikasi', true));
-      await flushSpeak(tester);
-      expect(tts.speakCount, 1);
-      expect(
-        captured.read(chatControllerProvider).messages,
-        hasLength(2),
-      );
+    // Turn 1: utterance → written into the open chat → reply spoken.
+    stt.emitResult(stt.resultOf('Tolong buatkan aplikasi', true));
+    await flushSpeak(tester);
+    expect(tts.speakCount, 1);
+    expect(captured.read(chatControllerProvider).messages, hasLength(2));
 
-      // Android ends the recognizer session after EVERY settled
-      // utterance — a continuous call must re-arm its own mic. 3
-      // listens: the initial en_US, the detection steer to id_ID, and
-      // the self-re-arm that keeps the line open.
-      stt.emitStatus(SpeechToText.doneStatus);
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(stt.listenCalls, 3);
-      expect(stt.listenLocaleIds.last, 'id_ID');
+    // Android ends the recognizer session after EVERY settled
+    // utterance — a continuous call must re-arm its own mic. 3
+    // listens: the initial en_US, the detection steer to id_ID, and
+    // the self-re-arm that keeps the line open.
+    stt.emitStatus(SpeechToText.doneStatus);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(stt.listenCalls, 3);
+    expect(stt.listenLocaleIds.last, 'id_ID');
 
-      // The mic hears the reply still hanging in the air — the call
-      // does NOT start a turn over its own speaker and answer itself.
-      stt.emitResult(stt.resultOf('Baik, saya buatkan.', true));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(llm.calls, hasLength(1));
-      expect(
-        captured.read(chatControllerProvider).messages,
-        hasLength(2),
-      );
+    // The mic hears the reply still hanging in the air — the call
+    // does NOT start a turn over its own speaker and answer itself.
+    stt.emitResult(stt.resultOf('Baik, saya buatkan.', true));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(llm.calls, hasLength(1));
+    expect(captured.read(chatControllerProvider).messages, hasLength(2));
 
-      // The user speaks again — a real second turn over the same
-      // open line, written into the same chat, spoken back.
-      stt.emitResult(stt.resultOf('Terima kasih', true));
-      await flushSecondSpeak(tester);
+    // The user speaks again — a real second turn over the same
+    // open line, written into the same chat, spoken back.
+    stt.emitResult(stt.resultOf('Terima kasih', true));
+    await flushSecondSpeak(tester);
 
-      final List<ChatMessage> messages = captured
-          .read(chatControllerProvider)
-          .messages;
-      expect(messages.map((ChatMessage m) => m.content), <String>[
-        'Tolong buatkan aplikasi',
-        'Baik, saya buatkan.',
-        'Terima kasih',
-        'Sama-sama.',
-      ]);
-      expect(tts.speakCount, 2);
-      expect(tts.log, contains('speak:Sama-sama.'));
+    final List<ChatMessage> messages = captured
+        .read(chatControllerProvider)
+        .messages;
+    expect(messages.map((ChatMessage m) => m.content), <String>[
+      'Tolong buatkan aplikasi',
+      'Baik, saya buatkan.',
+      'Terima kasih',
+      'Sama-sama.',
+    ]);
+    expect(tts.speakCount, 2);
+    expect(tts.log, contains('speak:Sama-sama.'));
 
-      // Nothing ended the call — the line is still open.
-      expect(
-        captured.read(voiceCallControllerProvider).phase,
-        VoiceCallPhase.listening,
-      );
-      expect(find.byKey(const Key('voice-call-panel')), findsOneWidget);
-    },
-  );
+    // Nothing ended the call — the line is still open.
+    expect(
+      captured.read(voiceCallControllerProvider).phase,
+      VoiceCallPhase.listening,
+    );
+    expect(find.byKey(const Key('voice-call-panel')), findsOneWidget);
+  });
 
   testWidgets('AI processing (default ON) refines the raw transcript first', (
     WidgetTester tester,

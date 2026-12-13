@@ -567,37 +567,34 @@ void main() {
       expect(fake.listenCalls, 5);
     });
 
-    test(
-      'a listening status observed after scheduling aborts the pending '
-      're-arm (one mic, one session)',
-      () async {
-        final _FakeSpeechToText fake = _FakeSpeechToText();
-        int clockMicros = 1000;
-        final VoiceSttService service = VoiceSttService(
-          engine: fake,
-          rearmGap: Duration.zero,
-          nowMicros: () => clockMicros,
-        );
-        await service.listen(
-          localeCode: 'en',
-          onPartial: (String text) {},
-          onFinal: (String text) {},
-          autoRestart: true,
-        );
+    test('a listening status observed after scheduling aborts the pending '
+        're-arm (one mic, one session)', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      int clockMicros = 1000;
+      final VoiceSttService service = VoiceSttService(
+        engine: fake,
+        rearmGap: Duration.zero,
+        nowMicros: () => clockMicros,
+      );
+      await service.listen(
+        localeCode: 'en',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+        autoRestart: true,
+      );
 
-        fake.emitStatus(SpeechToText.listeningStatus); // session born
-        clockMicros = 2000;
-        fake.emitStatus(SpeechToText.doneStatus); // schedules at 2000
-        clockMicros = 3000;
-        fake.emitStatus(
-          SpeechToText.listeningStatus,
-        ); // a session came up at 3000
-        await _flushRears();
+      fake.emitStatus(SpeechToText.listeningStatus); // session born
+      clockMicros = 2000;
+      fake.emitStatus(SpeechToText.doneStatus); // schedules at 2000
+      clockMicros = 3000;
+      fake.emitStatus(
+        SpeechToText.listeningStatus,
+      ); // a session came up at 3000
+      await _flushRears();
 
-        // The re-arm aborted: the mic was already alive again.
-        expect(fake.listenCalls, 1);
-      },
-    );
+      // The re-arm aborted: the mic was already alive again.
+      expect(fake.listenCalls, 1);
+    });
 
     test(
       'a language switch mid-call keeps the loop in the NEW locale',

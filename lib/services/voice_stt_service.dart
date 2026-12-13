@@ -206,8 +206,9 @@ class VoiceSttService {
     try {
       await _engine.listen(
         onResult: _onPlatformResult,
-        onSoundLevelChange:
-            _onSoundLevel == null ? null : _onPlatformSoundLevel,
+        onSoundLevelChange: _onSoundLevel == null
+            ? null
+            : _onPlatformSoundLevel,
         listenOptions: SpeechListenOptions(
           cancelOnError: true,
           partialResults: true,
@@ -270,8 +271,9 @@ class VoiceSttService {
     try {
       await _engine.listen(
         onResult: _onPlatformResult,
-        onSoundLevelChange:
-            _onSoundLevel == null ? null : _onPlatformSoundLevel,
+        onSoundLevelChange: _onSoundLevel == null
+            ? null
+            : _onPlatformSoundLevel,
         listenOptions: SpeechListenOptions(
           cancelOnError: true,
           partialResults: true,

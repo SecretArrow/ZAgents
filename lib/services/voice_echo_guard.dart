@@ -24,8 +24,8 @@
 class VoiceEchoGuard {
   VoiceEchoGuard({
     this.tailWindow = const Duration(milliseconds: 2000),
-    int Function()? nowMicros,
-  }) : _nowMicros = nowMicros {
+    this._nowMicros,
+  }) {
     _ownWatch.start();
   }
 
@@ -111,7 +111,7 @@ class VoiceEchoGuard {
       return true;
     }
     final Set<String> spokenWords = _words(spoken).toSet();
-    return heardWords.every((String word) => spokenWords.contains(word));
+    return heardWords.every(spokenWords.contains);
   }
 
   /// Share of [heard] words that match [spoken] words IN ORDER,
