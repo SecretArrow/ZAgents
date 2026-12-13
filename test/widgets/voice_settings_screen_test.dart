@@ -92,8 +92,16 @@ void main() {
     expect(container.read(settingsProvider).voiceSpeechRate, 0.5);
     expect(container.read(settingsProvider).voiceTranslationMode, 'off');
 
-    // v1.59.0 — AI-assisted processing: ON by default with label + hint.
+    // v1.59.0 — AI-assisted processing: ON by default. The toggle is
+    // the LAST card (kept below the fold so every v1.58.0 layout
+    // expectation above stays byte-identical) — scroll to it first.
     expect(container.read(settingsProvider).voiceAiProcessing, isTrue);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('voice-ai-processing-toggle')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await settle(tester);
     expect(find.text('Refine speech with AI'), findsOneWidget);
     final SwitchListTile aiProcessing = tester.widget<SwitchListTile>(
       find.byKey(const Key('voice-ai-processing-toggle')),
@@ -154,6 +162,13 @@ void main() {
     (WidgetTester tester) async {
       final ProviderContainer container = await openScreen(tester);
 
+      // The toggle is the LAST card — scroll it into view before tapping.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('voice-ai-processing-toggle')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await settle(tester);
       await tester.tap(find.byKey(const Key('voice-ai-processing-toggle')));
       await settle(tester);
 

@@ -199,26 +199,6 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: <Widget>[
-            // -- AI-assisted processing (v1.59.0) ---------------------
-            // ON (default): each utterance is refined by the configured
-            // AI provider before it lands in the open chat. OFF: the raw
-            // on-device recognizer transcript is sent verbatim.
-            _card(
-              child: SwitchListTile(
-                key: const Key('voice-ai-processing-toggle'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(strings.voiceAiProcessingLabel),
-                subtitle: Text(
-                  strings.voiceAiProcessingHint,
-                  key: const Key('voice-ai-processing-value'),
-                  style: TextStyle(fontSize: 12, color: palette.muted),
-                ),
-                value: settings.voiceAiProcessing,
-                onChanged: (bool value) => _commit(voiceAiProcessing: value),
-              ),
-            ),
-            const SizedBox(height: 16),
-
             // -- Recognition ------------------------------------------
             _card(
               child: SwitchListTile(
@@ -409,6 +389,29 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
                       ],
                     ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // -- AI-assisted processing (v1.59.0) ---------------------
+            // Deliberately the LAST card: every v1.58.0 layout
+            // expectation above (rate slider on-screen, translation card
+            // within the cache extent) is preserved byte-for-byte. ON
+            // (default): each utterance is refined by the configured AI
+            // provider before it lands in the open chat. OFF: the raw
+            // on-device recognizer transcript is sent verbatim.
+            _card(
+              child: SwitchListTile(
+                key: const Key('voice-ai-processing-toggle'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(strings.voiceAiProcessingLabel),
+                subtitle: Text(
+                  strings.voiceAiProcessingHint,
+                  key: const Key('voice-ai-processing-value'),
+                  style: TextStyle(fontSize: 12, color: palette.muted),
+                ),
+                value: settings.voiceAiProcessing,
+                onChanged: (bool value) => _commit(voiceAiProcessing: value),
               ),
             ),
             const SizedBox(height: 24),

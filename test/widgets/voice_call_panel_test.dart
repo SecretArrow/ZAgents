@@ -139,6 +139,16 @@ void main() {
         EnginePhase.sendSemanticsUpdate,
         const Duration(seconds: 30),
       );
+      // The post-send tail (reply extraction → TTS speak) can park on
+      // timers pumpAndSettle never fires once the streaming frames stop
+      // — advance the fake clock past it, then settle again.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 30),
+      );
 
       // THE point of v1.59.0: the utterance became a real chat message
       // in the OPEN chat, and the chat's own reply is on screen too.
@@ -196,6 +206,15 @@ void main() {
     await startCall(tester);
 
     stt.emitResult(stt.resultOf(raw, true));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 30),
+    );
+    // Same tail flush as the plain turn: timers the streaming frames
+    // no longer drive must fire before the speak assertion.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
       EnginePhase.sendSemanticsUpdate,
