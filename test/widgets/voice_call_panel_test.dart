@@ -96,6 +96,21 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
   }
 
+  /// Bounded real-time flush: the voice turn's post-send outcome (the
+  /// chat run's completion rides real persistence IO) completes on the
+  /// REAL event loop — each pump gives it real time. Pump in slices
+  /// until the first speak lands, then settle whatever frames remain.
+  Future<void> flushSpeak(WidgetTester tester) async {
+    for (int i = 0; i < 30 && tts.log.isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 30),
+    );
+  }
+
   testWidgets(
     'entry toggle starts the call inline — the chat page stays on screen',
     (WidgetTester tester) async {
@@ -139,16 +154,9 @@ void main() {
         EnginePhase.sendSemanticsUpdate,
         const Duration(seconds: 30),
       );
-      // The post-send tail (reply extraction → TTS speak) can park on
-      // timers pumpAndSettle never fires once the streaming frames stop
-      // — advance the fake clock past it, then settle again.
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 30),
-      );
+      // The post-send tail (reply extraction → TTS speak) parks on the
+      // chat run's real persistence IO — flush it with real time.
+      await flushSpeak(tester);
 
       // THE point of v1.59.0: the utterance became a real chat message
       // in the OPEN chat, and the chat's own reply is on screen too.
@@ -211,15 +219,8 @@ void main() {
       EnginePhase.sendSemanticsUpdate,
       const Duration(seconds: 30),
     );
-    // Same tail flush as the plain turn: timers the streaming frames
-    // no longer drive must fire before the speak assertion.
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle(
-      const Duration(milliseconds: 100),
-      EnginePhase.sendSemanticsUpdate,
-      const Duration(seconds: 30),
-    );
+    // Same real-time flush as the plain turn before asserting the speak.
+    await flushSpeak(tester);
 
     // Call 1 = the refinement: the post-processor prompt and the RAW
     // transcript; call 2 = the chat turn with the REFINED text.
@@ -291,19 +292,14 @@ void main() {
       // …and speaks right over it.
       stt.emitResult(stt.resultOf('tolong buatkan aplikasi', true));
       await tester.pump(const Duration(milliseconds: 50));
-      // The voice turn is now parked in the busy-wait poll.
+      // The voice turn is now parked in the busy-wait listener.
       expect(llm.calls, hasLength(1));
 
-      // Release the typed run; the poll sees the chat free up and the
-      // spoken turn lands after it.
+      // Release the typed run; the busy-wait listener sees the chat
+      // free up the moment the run finishes, then the spoken turn lands
+      // after it — flushed with real time for the runs' persistence.
       llm.releaseFirst();
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 30),
-      );
+      await flushSpeak(tester);
 
       // Both turns ran, in order: the typed one first, the spoken one
       // after it — and both exchanges are written in the open chat.

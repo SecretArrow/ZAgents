@@ -92,22 +92,6 @@ void main() {
     expect(container.read(settingsProvider).voiceSpeechRate, 0.5);
     expect(container.read(settingsProvider).voiceTranslationMode, 'off');
 
-    // v1.59.0 — AI-assisted processing: ON by default. The toggle is
-    // the LAST card (kept below the fold so every v1.58.0 layout
-    // expectation above stays byte-identical) — scroll to it first.
-    expect(container.read(settingsProvider).voiceAiProcessing, isTrue);
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('voice-ai-processing-toggle')),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await settle(tester);
-    expect(find.text('Refine speech with AI'), findsOneWidget);
-    final SwitchListTile aiProcessing = tester.widget<SwitchListTile>(
-      find.byKey(const Key('voice-ai-processing-toggle')),
-    );
-    expect(aiProcessing.value, isTrue);
-
     // Auto-detect: ON by default with label + hint lines rendered.
     expect(find.text('Auto-detect language'), findsOneWidget);
     final SwitchListTile autoDetect = tester.widget<SwitchListTile>(
@@ -138,6 +122,23 @@ void main() {
       find.byKey(const Key('voice-translation-mode')),
     );
     expect(mode.selected, contains('off'));
+
+    // v1.59.0 — AI-assisted processing: ON by default. The toggle is
+    // the LAST card, BELOW everything asserted above — scrolling to it
+    // LAST keeps every v1.58.0 layout expectation intact (scrolling
+    // earlier would evict the top cards from the tree).
+    expect(container.read(settingsProvider).voiceAiProcessing, isTrue);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('voice-ai-processing-toggle')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await settle(tester);
+    expect(find.text('Refine speech with AI'), findsOneWidget);
+    final SwitchListTile aiProcessing = tester.widget<SwitchListTile>(
+      find.byKey(const Key('voice-ai-processing-toggle')),
+    );
+    expect(aiProcessing.value, isTrue);
   });
 
   testWidgets('toggling auto-detect off persists voiceAutoDetect=false', (

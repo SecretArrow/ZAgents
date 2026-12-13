@@ -2,7 +2,7 @@
 /// anchored in the OPEN CHAT.
 library;
 
-import 'dart:async' show unawaited;
+import 'dart:async' show Completer, Timer, unawaited;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -425,9 +425,18 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     _update((VoiceCallState s) => s.copyWith(phase: VoiceCallPhase.thinking));
     final ChatState chatBefore = ref.read(chatControllerProvider);
     final int messagesBefore = chatBefore.messages.length;
-    await ref
-        .read(chatControllerProvider.notifier)
-        .send(text, voiceDirective: directive);
+    // v1.59.2 — the send future itself drags the run's persistence IO;
+    // the call therefore DISPATCHES it un-awaited and watches the chat
+    // STATE stream for this turn's outcome (deterministic in both the
+    // app and the test zone). The user message, streamed reply and any
+    // tool/module output land in the open chat exactly like a typed send.
+    unawaited(
+      ref
+          .read(chatControllerProvider.notifier)
+          .send(text, voiceDirective: directive)
+          .catchError((Object _) {}),
+    );
+    await _awaitTurnOutcome(messagesBefore, chatBefore.sessionId);
     // The reply is in the chat regardless of what follows; the call
     // only decides whether it is also SPOKEN.
     if (state.phase == VoiceCallPhase.ended) return;
@@ -471,18 +480,92 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   }
 
   /// True once the displayed chat is free to accept a new send (no run
-  /// in flight, no history load). Polls at 250ms up to 3 minutes; the
-  /// loop also stops the moment the call itself ends.
+  /// in flight, no history load). EVENT-DRIVEN: a state-listener is
+  /// released the moment the busy chat frees up — no polling loop, no
+  /// timer churn while waiting — with a 3-minute fallback cap that
+  /// surfaces as the busy-timeout line.
   Future<bool> _awaitChatIdle() async {
-    const Duration step = Duration(milliseconds: 250);
-    const Duration limit = Duration(minutes: 3);
-    final Stopwatch clock = Stopwatch()..start();
-    while (true) {
-      if (state.phase == VoiceCallPhase.ended) return false;
+    bool busy(ChatState chat) => chat.isRunning || chat.isLoading;
+    if (!busy(ref.read(chatControllerProvider))) return true;
+    final Completer<void> free = Completer<void>();
+    final Timer cap = Timer(const Duration(minutes: 3), () {
+      if (!free.isCompleted) free.complete();
+    });
+    final ProviderSubscription<ChatState> sub = ref.listenManual<ChatState>(
+      chatControllerProvider,
+      (ChatState? previous, ChatState next) {
+        if (!busy(next) && !free.isCompleted) free.complete();
+      },
+    );
+    try {
+      await free.future;
+      return !busy(ref.read(chatControllerProvider));
+    } finally {
+      cap.cancel();
+      sub.close();
+    }
+  }
+
+  /// Waits for the just-dispatched chat turn to reach a speakable
+  /// outcome, purely from the displayed chat's STATE stream:
+  ///
+  ///  * the displayed session moved on (the user switched chats),
+  ///  * the run finished and THIS turn appended an answer, or
+  ///  * the chat went idle with messages appended but no answer
+  ///    (a refused / module-command / setup-queued turn).
+  ///
+  /// A send that never took off at all (idle, nothing appended) falls
+  /// out via the 15-second cap; a run that never settles via the
+  /// 5-minute one. Both caps only fire on an IDLE chat — an in-flight
+  /// run is always given its own completion.
+  Future<void> _awaitTurnOutcome(
+    int fromIndex,
+    String? sessionIdBefore,
+  ) async {
+    bool turnDone(ChatState chat) {
+      if (sessionIdBefore != null && chat.sessionId != sessionIdBefore) {
+        return true;
+      }
+      if (chat.isRunning || chat.isLoading) return false;
+      // Idle: anything appended marks the turn's end state (answer,
+      // module output, queued message). Idle with NOTHING appended is
+      // a send that has not taken off yet — keep waiting.
+      return chat.messages.length > fromIndex;
+    }
+
+    final Completer<void> done = Completer<void>();
+    void check() {
+      if (done.isCompleted) return;
+      if (state.phase == VoiceCallPhase.ended ||
+          turnDone(ref.read(chatControllerProvider))) {
+        done.complete();
+      }
+    }
+
+    // Cap callback: never cuts into an in-flight run; an idle chat that
+    // reached the cap means the send never took off (or the run never
+    // settled) — the caller reads the state as-is.
+    void capCheck() {
       final ChatState chat = ref.read(chatControllerProvider);
-      if (!chat.isRunning && !chat.isLoading) return true;
-      if (clock.elapsed >= limit) return false;
-      await Future<void>.delayed(step);
+      if (chat.isRunning || chat.isLoading) return;
+      if (!done.isCompleted) done.complete();
+    }
+
+    // The send may have synchronously landed its user message already.
+    check();
+    if (done.isCompleted) return;
+    final Timer shortCap = Timer(const Duration(seconds: 15), capCheck);
+    final Timer longCap = Timer(const Duration(minutes: 5), capCheck);
+    final ProviderSubscription<ChatState> sub = ref.listenManual<ChatState>(
+      chatControllerProvider,
+      (ChatState? previous, ChatState next) => check(),
+    );
+    try {
+      await done.future;
+    } finally {
+      shortCap.cancel();
+      longCap.cancel();
+      sub.close();
     }
   }
 
