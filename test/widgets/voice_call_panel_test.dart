@@ -8,8 +8,7 @@ import 'package:flutter_tts/flutter_tts.dart' show FlutterTts;
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:zagents/di.dart'
-    show chatControllerProvider, chatStoreProvider;
+import 'package:zagents/di.dart' show chatControllerProvider, chatStoreProvider;
 import 'package:zagents/main.dart' show ZAgentsApp;
 import 'package:zagents/models/models.dart' show AppSettings, ChatMessage, Role;
 import 'package:zagents/services/llm_client.dart'
