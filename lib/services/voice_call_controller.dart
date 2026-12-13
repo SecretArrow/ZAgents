@@ -175,14 +175,14 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     // has no listenManual; build-time listen is the sanctioned spot,
     // re-established on rebuild). Callbacks only ever COMPLETE
     // waiters, never write state.
-    ref.listen<ChatState>(
-      chatControllerProvider,
-      (ChatState? previous, ChatState next) {
-        for (final void Function(ChatState) probe in List.of(_chatProbes)) {
-          probe(next);
-        }
-      },
-    );
+    ref.listen<ChatState>(chatControllerProvider, (
+      ChatState? previous,
+      ChatState next,
+    ) {
+      for (final void Function(ChatState) probe in List.of(_chatProbes)) {
+        probe(next);
+      }
+    });
     return const VoiceCallState(phase: VoiceCallPhase.ended);
   }
 
@@ -514,6 +514,7 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     void probe(ChatState chat) {
       if (!busy(chat) && !free.isCompleted) free.complete();
     }
+
     _chatProbes.add(probe);
     final Timer cap = Timer(const Duration(minutes: 3), () {
       probe(ref.read(chatControllerProvider));
@@ -539,10 +540,7 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   /// out via the 15-second cap; a run that never settles via the
   /// 5-minute one. Both caps only fire on an IDLE chat — an in-flight
   /// run is always given its own completion.
-  Future<void> _awaitTurnOutcome(
-    int fromIndex,
-    String? sessionIdBefore,
-  ) async {
+  Future<void> _awaitTurnOutcome(int fromIndex, String? sessionIdBefore) async {
     bool turnDone(ChatState chat) {
       if (sessionIdBefore != null && chat.sessionId != sessionIdBefore) {
         return true;
