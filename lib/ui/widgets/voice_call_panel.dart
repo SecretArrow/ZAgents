@@ -63,10 +63,7 @@ class VoiceCallPanel extends ConsumerWidget {
             const SizedBox(width: 8),
             Container(
               key: const Key('voice-language-chip'),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 3,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
                 color: palette.background,
                 borderRadius: BorderRadius.circular(999),

@@ -84,10 +84,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   /// otherwise starts it (ready probes run, then the mic opens). Fire
   /// and forget — the inline panel renders every phase transition.
   void _toggleVoiceCall() {
-    final VoiceCallController controller =
-        ref.read(voiceCallControllerProvider.notifier);
-    if (ref.read(voiceCallControllerProvider).phase ==
-        VoiceCallPhase.ended) {
+    final VoiceCallController controller = ref.read(
+      voiceCallControllerProvider.notifier,
+    );
+    if (ref.read(voiceCallControllerProvider).phase == VoiceCallPhase.ended) {
       unawaited(controller.start());
     } else {
       unawaited(controller.end());

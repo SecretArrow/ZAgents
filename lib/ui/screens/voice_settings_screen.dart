@@ -214,8 +214,7 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
                   style: TextStyle(fontSize: 12, color: palette.muted),
                 ),
                 value: settings.voiceAiProcessing,
-                onChanged: (bool value) =>
-                    _commit(voiceAiProcessing: value),
+                onChanged: (bool value) => _commit(voiceAiProcessing: value),
               ),
             ),
             const SizedBox(height: 16),

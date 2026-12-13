@@ -95,9 +95,7 @@ String voiceReplyDirective({
       : _languageOf(responseLanguage);
   return <String>[
     'VOICE CALL REPLY RULES — v1.59.0',
-    pinned == null
-        ? _autoReplyClause(user)
-        : _pinnedReplyClause(user, pinned),
+    pinned == null ? _autoReplyClause(user) : _pinnedReplyClause(user, pinned),
     if (languageChanged) voiceLanguageSwitchNotice(user.code),
     _kCodeSwitchClause,
     _kIdentifierClause,
@@ -128,17 +126,17 @@ String voiceTranscriptRefinePrompt({String? userLanguage}) {
   final VoiceLanguage language = _languageOf(userLanguage ?? 'en');
   return <String>[
     'You are the speech post-processor of a voice call. You receive the '
-    'raw transcript of ONE spoken utterance as heard by an on-device '
-    'speech recognizer, most likely in ${_namedLabel(language)}.',
+        'raw transcript of ONE spoken utterance as heard by an on-device '
+        'speech recognizer, most likely in ${_namedLabel(language)}.',
     'Clean it up: remove filler words (um, uh, ehm, ano), fix '
-    'capitalization, punctuation and spacing, and repair obvious '
-    'mis-hearings (homophone slips, broken word splits, wrong '
-    'recognizer-language artifacts).',
+        'capitalization, punctuation and spacing, and repair obvious '
+        'mis-hearings (homophone slips, broken word splits, wrong '
+        'recognizer-language artifacts).',
     'Never translate the utterance, never answer it, never explain, '
-    'never add quotation marks or commentary of any kind. If the '
-    'transcript is already clean, return it unchanged.',
+        'never add quotation marks or commentary of any kind. If the '
+        'transcript is already clean, return it unchanged.',
     'Reply with the corrected utterance text ONLY — nothing else is '
-    'readable by the caller.',
+        'readable by the caller.',
   ].join('\n\n');
 }
 

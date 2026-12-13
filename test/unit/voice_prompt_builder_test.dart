@@ -41,8 +41,7 @@ void main() {
       expect(block, contains('verbatim'));
     });
 
-    test('always carries the spoken-style clause (TTS reads the reply)',
-        () {
+    test('always carries the spoken-style clause (TTS reads the reply)', () {
       final String block = voiceReplyDirective(userLanguage: 'en');
 
       expect(block, contains('Voice style'));

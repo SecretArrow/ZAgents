@@ -76,12 +76,8 @@ void main() {
           settings: settings ?? defaultSettings(),
           writeScreenshots: false,
         ),
-        voiceSttServiceProvider.overrideWithValue(
-          VoiceSttService(engine: stt),
-        ),
-        voiceTtsServiceProvider.overrideWithValue(
-          VoiceTtsService(engine: tts),
-        ),
+        voiceSttServiceProvider.overrideWithValue(VoiceSttService(engine: stt)),
+        voiceTtsServiceProvider.overrideWithValue(VoiceTtsService(engine: tts)),
       ],
       child: const ZAgentsApp(),
     );
@@ -176,58 +172,57 @@ void main() {
     },
   );
 
-  testWidgets(
-    'AI processing (default ON) refines the raw transcript first',
-    (WidgetTester tester) async {
-      const String raw = 'tolong buatkan aplikasi dashboard uh';
-      const String refined = 'Tolong buatkan aplikasi dashboard.';
-      final ScriptedLlmClient llm = ScriptedLlmClient(<AssistantTurn>[
-        AssistantTurn(content: refined),
-        AssistantTurn(content: 'Baik, sudah dibuat.'),
-      ]);
-      await tester.pumpWidget(
-        wrap(
-          llm: llm,
-          settings: AppSettings(
-            apiKey: 'test-key',
-            model: 'gpt-test',
-            autoTitle: false,
-          ),
+  testWidgets('AI processing (default ON) refines the raw transcript first', (
+    WidgetTester tester,
+  ) async {
+    const String raw = 'tolong buatkan aplikasi dashboard uh';
+    const String refined = 'Tolong buatkan aplikasi dashboard.';
+    final ScriptedLlmClient llm = ScriptedLlmClient(<AssistantTurn>[
+      AssistantTurn(content: refined),
+      AssistantTurn(content: 'Baik, sudah dibuat.'),
+    ]);
+    await tester.pumpWidget(
+      wrap(
+        llm: llm,
+        settings: AppSettings(
+          apiKey: 'test-key',
+          model: 'gpt-test',
+          autoTitle: false,
         ),
-      );
-      await tester.pump();
-      await captureContainer(tester);
-      await startCall(tester);
+      ),
+    );
+    await tester.pump();
+    await captureContainer(tester);
+    await startCall(tester);
 
-      stt.emitResult(stt.resultOf(raw, true));
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 30),
-      );
+    stt.emitResult(stt.resultOf(raw, true));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 30),
+    );
 
-      // Call 1 = the refinement: the post-processor prompt and the RAW
-      // transcript; call 2 = the chat turn with the REFINED text.
-      expect(llm.calls, hasLength(2));
-      final Map<String, dynamic> refineSystem = llm.calls.first.first;
-      final Map<String, dynamic> refineUser = llm.calls.first.last;
-      expect('${refineSystem['content']}', contains('speech post-processor'));
-      expect('${refineUser['content']}', raw);
-      final Map<String, dynamic> chatSystem = llm.calls.last.first;
-      final Map<String, dynamic> chatUser = llm.calls.last.last;
-      expect('${chatSystem['content']}', contains('VOICE CALL REPLY RULES'));
-      expect('${chatUser['content']}', refined);
+    // Call 1 = the refinement: the post-processor prompt and the RAW
+    // transcript; call 2 = the chat turn with the REFINED text.
+    expect(llm.calls, hasLength(2));
+    final Map<String, dynamic> refineSystem = llm.calls.first.first;
+    final Map<String, dynamic> refineUser = llm.calls.first.last;
+    expect('${refineSystem['content']}', contains('speech post-processor'));
+    expect('${refineUser['content']}', raw);
+    final Map<String, dynamic> chatSystem = llm.calls.last.first;
+    final Map<String, dynamic> chatUser = llm.calls.last.last;
+    expect('${chatSystem['content']}', contains('VOICE CALL REPLY RULES'));
+    expect('${chatUser['content']}', refined);
 
-      // The REFINED text is what was written into the open chat, and
-      // the chat's reply was spoken.
-      final List<ChatMessage> messages = captured
-          .read(chatControllerProvider)
-          .messages;
-      expect(messages.first.content, refined);
-      expect(messages.last.content, 'Baik, sudah dibuat.');
-      expect(tts.log, contains('speak:Baik, sudah dibuat.'));
-    },
-  );
+    // The REFINED text is what was written into the open chat, and
+    // the chat's reply was spoken.
+    final List<ChatMessage> messages = captured
+        .read(chatControllerProvider)
+        .messages;
+    expect(messages.first.content, refined);
+    expect(messages.last.content, 'Baik, sudah dibuat.');
+    expect(tts.log, contains('speak:Baik, sudah dibuat.'));
+  });
 
   testWidgets('a language command never touches the chat pipeline', (
     WidgetTester tester,
@@ -328,8 +323,10 @@ void main() {
 
     expect(stt.stopCalls, 1);
     expect(tts.log, contains('tts:stop'));
-    expect(captured.read(voiceCallControllerProvider).phase,
-        VoiceCallPhase.ended);
+    expect(
+      captured.read(voiceCallControllerProvider).phase,
+      VoiceCallPhase.ended,
+    );
     expect(find.byKey(const Key('voice-call-panel')), findsNothing);
     // The chat page itself is untouched by the call having existed.
     expect(find.byKey(const Key('composer-field')), findsOneWidget);
@@ -495,8 +492,7 @@ class _FakeSpeechToText implements SpeechToText {
   void changePauseFor(Duration pauseFor) {}
 
   @override
-  Future<List<LocaleName>> locales() async =>
-      const <LocaleName>[];
+  Future<List<LocaleName>> locales() async => const <LocaleName>[];
 
   @override
   Future<LocaleName?> systemLocale() async => null;
@@ -511,8 +507,7 @@ class _FakeTtsEngine extends FlutterTts {
   Future<dynamic> awaitSpeakCompletion(bool awaitCompletion) async => 1;
 
   @override
-  Future<dynamic> get getLanguages async =>
-      const <String>['en-US', 'id-ID'];
+  Future<dynamic> get getLanguages async => const <String>['en-US', 'id-ID'];
 
   @override
   Future<dynamic> get getVoices async => const <dynamic>[];
@@ -551,8 +546,7 @@ class _GatedTurnLlm implements LlmClient {
   final List<AssistantTurn> turns;
 
   /// Every wire captured, in call order.
-  final List<List<Map<String, dynamic>>> calls =
-      <List<Map<String, dynamic>>>[];
+  final List<List<Map<String, dynamic>>> calls = <List<Map<String, dynamic>>>[];
 
   final Completer<void> _first = Completer<void>();
   bool _released = false;
