@@ -303,9 +303,7 @@ void main() {
 
       // Diagnostic first: WHERE the voice turn sits (parked in the
       // busy wait? mid-run? errored?) before the transcript assertions.
-      final VoiceCallState callNow = captured.read(
-        voiceCallControllerProvider,
-      );
+      final VoiceCallState callNow = captured.read(voiceCallControllerProvider);
       expect(
         llm.calls,
         hasLength(2),
