@@ -92,6 +92,14 @@ void main() {
     expect(container.read(settingsProvider).voiceSpeechRate, 0.5);
     expect(container.read(settingsProvider).voiceTranslationMode, 'off');
 
+    // v1.59.0 — AI-assisted processing: ON by default with label + hint.
+    expect(container.read(settingsProvider).voiceAiProcessing, isTrue);
+    expect(find.text('Refine speech with AI'), findsOneWidget);
+    final SwitchListTile aiProcessing = tester.widget<SwitchListTile>(
+      find.byKey(const Key('voice-ai-processing-toggle')),
+    );
+    expect(aiProcessing.value, isTrue);
+
     // Auto-detect: ON by default with label + hint lines rendered.
     expect(find.text('Auto-detect language'), findsOneWidget);
     final SwitchListTile autoDetect = tester.widget<SwitchListTile>(
@@ -140,6 +148,22 @@ void main() {
     );
     expect(after.value, isFalse);
   });
+
+  testWidgets(
+    'toggling AI processing off persists voiceAiProcessing=false (raw local)',
+    (WidgetTester tester) async {
+      final ProviderContainer container = await openScreen(tester);
+
+      await tester.tap(find.byKey(const Key('voice-ai-processing-toggle')));
+      await settle(tester);
+
+      expect(container.read(settingsProvider).voiceAiProcessing, isFalse);
+      final SwitchListTile after = tester.widget<SwitchListTile>(
+        find.byKey(const Key('voice-ai-processing-toggle')),
+      );
+      expect(after.value, isFalse);
+    },
+  );
 
   testWidgets('language sheet lists registry rows and persists the code', (
     WidgetTester tester,

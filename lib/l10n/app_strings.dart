@@ -992,6 +992,10 @@ abstract class AppStrings {
   String get voiceTestVoiceBtn;
   String get voiceNoTtsEngine;
 
+  /// v1.59.0 — AI-assisted voice processing toggle: label + hint.
+  String get voiceAiProcessingLabel;
+  String get voiceAiProcessingHint;
+
   // -- Voice call screen (v1.58.0) -------------------------------------
   /// Call screen title + the live state captions.
   String get voiceCallTitle;
@@ -1017,10 +1021,17 @@ abstract class AppStrings {
   String get voiceCallPermissionDenied;
   String get voiceCallHint;
 
+  /// v1.59.0 — the chat is mid-run when an utterance arrives; the
+  /// call waits for it, and this line is the error when it never frees.
+  String get voiceCallBusyTimeout;
+
   // -- Chat voice-call entry (v1.58.0) ---------------------------------
   /// Entry tile that starts a voice call from a chat: title + subtitle.
   String get voiceEntryCall;
   String get voiceEntryCallHint;
+
+  /// v1.59.0 — the entry tooltip while a call is active (ends it).
+  String get voiceEntryEndCall;
 }
 
 /// English strings (default).
@@ -3023,6 +3034,11 @@ class AppStringsEn implements AppStrings {
   @override
   String get voiceNoTtsEngine =>
       'No text-to-speech engine is installed on this device';
+  @override
+  String get voiceAiProcessingLabel => 'Refine speech with AI';
+  @override
+  String get voiceAiProcessingHint =>
+      'The AI provider cleans up each utterance (fillers, punctuation, mis-heard words) before it lands in the chat — off keeps the raw on-device transcript';
 
   // -- Voice call screen (v1.58.0) -------------------------------------
   @override
@@ -3052,6 +3068,9 @@ class AppStringsEn implements AppStrings {
   String get voiceCallPermissionDenied => 'Microphone permission denied';
   @override
   String get voiceCallHint => 'Speak freely — the agent answers out loud';
+  @override
+  String get voiceCallBusyTimeout =>
+      'The chat was busy too long — say it again in a moment';
 
   // -- Chat voice-call entry (v1.58.0) ---------------------------------
   @override
@@ -3059,6 +3078,8 @@ class AppStringsEn implements AppStrings {
   @override
   String get voiceEntryCallHint =>
       'Talk to the agent and hear its answers spoken aloud';
+  @override
+  String get voiceEntryEndCall => 'End voice call';
 }
 
 /// Bahasa Indonesia strings.
@@ -5088,6 +5109,11 @@ class AppStringsId implements AppStrings {
   @override
   String get voiceNoTtsEngine =>
       'Tidak ada mesin text-to-speech terpasang di perangkat ini';
+  @override
+  String get voiceAiProcessingLabel => 'Sempurnakan ucapan dengan AI';
+  @override
+  String get voiceAiProcessingHint =>
+      'Provider AI merapikan tiap ucapan (kata sambung, tanda baca, salah dengar) sebelum masuk ke chat — nonaktif memakai transkrip mentah di perangkat';
 
   // -- Voice call screen (v1.58.0) -------------------------------------
   @override
@@ -5118,6 +5144,9 @@ class AppStringsId implements AppStrings {
   @override
   String get voiceCallHint =>
       'Bicara dengan bebas — jawaban agen dibacakan dengan suara';
+  @override
+  String get voiceCallBusyTimeout =>
+      'Chat masih lama sibuk — ucapkan lagi nanti';
 
   // -- Chat voice-call entry (v1.58.0) ---------------------------------
   @override
@@ -5125,4 +5154,6 @@ class AppStringsId implements AppStrings {
   @override
   String get voiceEntryCallHint =>
       'Bicara dengan agen dan dengarkan jawabannya dibacakan';
+  @override
+  String get voiceEntryEndCall => 'Akhiri panggilan suara';
 }

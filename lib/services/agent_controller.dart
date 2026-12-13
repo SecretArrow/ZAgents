@@ -553,6 +553,7 @@ class ChatController extends Notifier<ChatState> {
   Future<void> send(
     String text, {
     List<ChatAttachment> attachments = const <ChatAttachment>[],
+    String? voiceDirective,
   }) async {
     final String trimmed = text.trim();
     // A chat still being read from disk has no transcript yet: sending
@@ -691,7 +692,13 @@ class ChatController extends Notifier<ChatState> {
     // must not keep them (the provider view was already cleared by the
     // composer; the store would otherwise resurrect them on chat switch).
     _stagedAttachments.remove(run.sessionId);
-    await _executeRun(run, settings, prompt: trimmed, attachments: attachments);
+    await _executeRun(
+      run,
+      settings,
+      prompt: trimmed,
+      attachments: attachments,
+      voiceDirective: voiceDirective,
+    );
   }
 
   /// v1.50.0 — cron "run in chat": injects [text] into the session
@@ -1561,6 +1568,7 @@ class ChatController extends Notifier<ChatState> {
     AppSettings settings, {
     String? prompt,
     List<ChatAttachment> attachments = const <ChatAttachment>[],
+    String? voiceDirective,
   }) async {
     // v1.38.1: a run scheduled right before teardown/app shutdown stops
     // here instead of throwing on the first ref read.
@@ -1581,7 +1589,13 @@ class ChatController extends Notifier<ChatState> {
     // in the loop can no longer leave the session marked running forever
     // with its map entry behind — the failure used to freeze the chat.
     try {
-      result = await _runSession(run, settings, prompt, attachments);
+      result = await _runSession(
+        run,
+        settings,
+        prompt,
+        attachments,
+        voiceDirective: voiceDirective,
+      );
     } catch (e) {
       // Never let a throw escape as an unhandled error, and never leave the
       // composer showing Stop for a loop that no longer exists.
@@ -1623,14 +1637,21 @@ class ChatController extends Notifier<ChatState> {
     _SessionRun run,
     AppSettings settings,
     String? prompt,
-    List<ChatAttachment> attachments,
-  ) async {
+    List<ChatAttachment> attachments, {
+    String? voiceDirective,
+  }) async {
     // Preload attachment contents (text bodies + image data URLs) and the
     // documents root (for relative path hints on binary attachments).
     run.docsPath ??= (await ref.read(documentsDirProvider)()).path;
     await _prepareAttachments(run, attachments);
 
-    _RunResult result = await _runLoop(run, settings, prompt, attachments);
+    _RunResult result = await _runLoop(
+      run,
+      settings,
+      prompt,
+      attachments,
+      voiceDirective: voiceDirective,
+    );
 
     // v1.30.0 auto-retry at RUN level: when the run died from a retryable
     // failure (network error, weak connection, dropped stream, transient
@@ -1947,8 +1968,9 @@ class ChatController extends Notifier<ChatState> {
     _SessionRun run,
     AppSettings settings,
     String? prompt,
-    List<ChatAttachment> attachments,
-  ) async {
+    List<ChatAttachment> attachments, {
+    String? voiceDirective,
+  }) async {
     final AppStrings strings = appStringsFor(settings.languageCode);
     // A null prompt means REPLAY: edit/regenerate already reshaped the
     // transcript, so no new user message is appended — the wire rebuilds
@@ -2025,7 +2047,7 @@ class ChatController extends Notifier<ChatState> {
     }
 
     final wire = <Map<String, dynamic>>[
-      await _systemWire(settings, run),
+      await _systemWire(settings, run, voiceDirective: voiceDirective),
       // Full replay: previous turns (assistant + tool results + user msgs,
       // attachments included) followed by the freshly added user message.
       ..._buildWire(run, run.messages),
@@ -2836,8 +2858,9 @@ class ChatController extends Notifier<ChatState> {
   /// though the module received them on every run.
   Future<Map<String, dynamic>> _systemWire(
     AppSettings settings,
-    _SessionRun run,
-  ) async {
+    _SessionRun run, {
+    String? voiceDirective,
+  }) async {
     final StringBuffer content = StringBuffer();
     if (settings.agentMode) {
       content.write(agentSystemPrompt);
@@ -3005,6 +3028,19 @@ class ChatController extends Notifier<ChatState> {
       }
     } catch (_) {
       // Context store failure must never block a chat request.
+    }
+    // v1.59.0 — the voice-call reply directive: appended LAST so it
+    // rides on top of every other block. Only a voice turn passes one
+    // (a typed send leaves it null); a null/blank directive changes
+    // nothing. Auto-retry resumes deliberately drop it — the retry
+    // continues the same turn, and re-stating the language rules
+    // after a crash would duplicate the block mid-prompt.
+    final String? directive = voiceDirective?.trim();
+    if (directive != null && directive.isNotEmpty) {
+      content
+        ..writeln()
+        ..writeln()
+        ..writeln(directive);
     }
     return <String, dynamic>{'role': 'system', 'content': content.toString()};
   }

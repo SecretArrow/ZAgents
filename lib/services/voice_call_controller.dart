@@ -1,18 +1,17 @@
-/// v1.58.0 — the voice-call state machine: the screen's whole brain.
+/// v1.59.0 — the voice-call state machine: the panel's whole brain,
+/// anchored in the OPEN CHAT.
 library;
 
 import 'dart:async' show unawaited;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../di.dart' show llmClientProvider, settingsProvider;
+import '../di.dart'
+    show chatControllerProvider, llmClientProvider, settingsProvider;
 import '../l10n/app_strings.dart' show AppStrings, appStringsFor;
-import '../models/models.dart' show AppSettings, LlmEngine;
-import 'llm_client.dart' show AssistantTurn, LlmClient, LlmConfig;
-import 'opencode_client.dart' show OpenCodeServeClient;
-import 'opencode_task_repository.dart' show OpenCodeTaskRepository;
-import 'opencode_task_runner.dart'
-    show OpenCodeApprovalDecision, OpenCodeTaskRunner;
+import '../models/models.dart' show AppSettings, ChatMessage, Role;
+import 'agent_controller.dart' show ChatState;
+import 'llm_client.dart' show AssistantTurn, LlmConfig;
 import 'voice_language_commands.dart'
     show
         VoiceLanguageCommand,
@@ -22,8 +21,7 @@ import 'voice_language_detector.dart'
     show VoiceLanguageConsensus, VoiceLanguageGuess;
 import 'voice_languages.dart' show isKnownVoiceLanguage, voiceLanguageByCode;
 import 'voice_prompt_builder.dart'
-    show VoicePromptSpec, voiceChatPromptBlock, voiceLanguageSwitchNotice;
-import 'voice_opencode_bridge.dart' show VoiceOpenCodeRun, runVoiceOpenCodeTask;
+    show voiceReplyDirective, voiceTranscriptRefinePrompt;
 import 'voice_stt_service.dart' show VoiceSttService, voiceSttServiceProvider;
 import 'voice_tts_service.dart' show VoiceTtsService, voiceTtsServiceProvider;
 
@@ -35,20 +33,22 @@ enum VoiceCallPhase {
   /// Mic is open; the next final transcript will drive a turn.
   listening,
 
-  /// The LLM turn is in flight.
+  /// The utterance is being refined / the chat's agent turn is in flight.
   thinking,
 
-  /// TTS is voicing the reply (a mic final barges in and cuts it).
+  /// TTS is voicing the chat's reply (a mic final barges in and cuts it).
   speaking,
 
-  /// The user ended the call; mic and speaker are stopped.
+  /// The user ended the call (or it never started); mic and speaker are
+  /// stopped. The INITIAL provider state is also `ended` — a call exists
+  /// only after [VoiceCallController.start] flips the phase to connecting.
   ended,
 }
 
 /// Sentinel distinguishing 'keep the old value' from 'set to null'.
 const Object _unset = Object();
 
-/// Everything the call screen renders. [userLanguage] is the DETECTED
+/// Everything the call panel renders. [userLanguage] is the DETECTED
 /// base code of the user's speech (null until evidence); [pinnedLanguage]
 /// is the response language a spoken command pinned (null = auto mode).
 class VoiceCallState {
@@ -62,8 +62,6 @@ class VoiceCallState {
     this.lastReply,
     this.error,
     this.ttsSupported = true,
-    this.pendingApproval,
-    this.pendingObjective,
   });
 
   /// Where the call currently is.
@@ -84,22 +82,15 @@ class VoiceCallState {
   /// Live caption — the last partial (or final) transcript.
   final String? lastTranscript;
 
-  /// Text of the last spoken reply.
+  /// Text of the last spoken reply (the chat's own reply bubble carries
+  /// the same text — this field feeds the panel's a11y semantics).
   final String? lastReply;
 
-  /// Surfaced failure (LLM error, missing TTS voice, mic problem).
+  /// Surfaced failure (mic problem, busy chat, TTS gap).
   final String? error;
 
   /// False once the reply language has no installed TTS voice.
   final bool ttsSupported;
-
-  /// v1.58.0 — an execution-mode task parked on a consequential action:
-  /// the bridge's awaitingApproval row (action, consequences and the
-  /// resume handles). The next approve/deny utterance resumes the task.
-  final Map<String, String>? pendingApproval;
-
-  /// v1.58.0 — the objective the pending approval belongs to.
-  final String? pendingObjective;
 
   VoiceCallState copyWith({
     VoiceCallPhase? phase,
@@ -111,8 +102,6 @@ class VoiceCallState {
     String? lastReply,
     Object? error = _unset,
     bool? ttsSupported,
-    Object? pendingApproval = _unset,
-    String? pendingObjective,
   }) => VoiceCallState(
     phase: phase ?? this.phase,
     userLanguage: userLanguage ?? this.userLanguage,
@@ -127,36 +116,38 @@ class VoiceCallState {
     lastReply: lastReply ?? this.lastReply,
     error: error == _unset ? this.error : error as String?,
     ttsSupported: ttsSupported ?? this.ttsSupported,
-    pendingApproval: pendingApproval == _unset
-        ? this.pendingApproval
-        : pendingApproval as Map<String, String>?,
-    pendingObjective: pendingObjective ?? this.pendingObjective,
   );
 }
 
-/// v1.58.0 — drives one whole voice call: STT finals in, commands,
-/// detection, consensus, one LLM turn per utterance, TTS replies out.
+/// v1.59.0 — drives one whole voice call, ANCHORED IN THE OPEN CHAT:
+/// the call never leaves the chat page, every utterance is written into
+/// the chat that is on screen, and the chat's own reply is spoken aloud.
 ///
 /// Turn loop ([VoiceSttService.listen]'s `onFinal`):
 /// 1. [parseVoiceLanguageCommand] runs FIRST. Language switches pin the
 ///    response language and speak a short ack in the NEW language (the
 ///    TTS re-language); translation/auto commands update the translation
-///    target and ack. Commands never reach the LLM.
+///    target and ack. Commands never reach the chat.
 /// 2. Otherwise [VoiceLanguageConsensus.observe] folds the transcript
 ///    in. When the effective user language CHANGED and auto-detect is
-///    on, STT restarts in the new locale (pre-warm steering — the
-///    consensus answers with the pending guess precisely so engines may
-///    be re-aimed before the flip settles) and the next prompt carries
-///    [voiceLanguageSwitchNotice].
-/// 3. Phase thinking; the turn is `[system: voiceChatPromptBlock(spec),
-///    user: transcript]` against `ref.read(llmClientProvider)` with a
-///    config built from settings — conversationKey LEFT NULL: an
-///    OpenCode Serve transport then opens a THROWAWAY v1.56 session
-///    (a voice call is a side conversation, never a persisted chat).
-/// 4. Phase speaking; TTS voices the reply in the effective language at
-///    the settings voice/rate, then the call listens again. The mic
-///    stays open through thinking and speaking, so a final during
-///    speaking BARGES IN: TTS is cut first, the new turn follows.
+///    on, STT restarts in the new locale (pre-warm steering) and the
+///    turn is flagged so the reply directive carries the switch notice.
+/// 3. AI-assisted processing ([AppSettings.voiceAiProcessing], default
+///    on): the raw transcript is first REFINED by the configured AI
+///    provider — fillers, punctuation and mis-hearings fixed — instead
+///    of trusting the on-device recognizer verbatim.
+/// 4. Phase thinking; the (refined) utterance is sent through
+///    [ChatController.send] with the [voiceReplyDirective] appended to
+///    that run's system prompt. The text lands in the OPEN chat as a
+///    normal user message, the full chat pipeline answers (context,
+///    tools, modules, skills), and the reply is visible in the chat.
+///    A busy chat (typed run in flight) is WAITED FOR, never barged
+///    into.
+/// 5. The run's final reply message is extracted; phase speaking; TTS
+///    voices it in the effective language at the settings voice/rate;
+///    then the call listens again. The mic stays open through thinking
+///    and speaking, so a final during speaking BARGES IN: TTS is cut
+///    first, the new turn follows.
 ///
 /// Everything is guarded — no throw escapes any method — and [end] is
 /// idempotent. Deterministic seams for tests: `llmClientProvider`,
@@ -170,11 +161,11 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   String? _pendingFinal;
 
   @override
-  VoiceCallState build() => const VoiceCallState();
+  VoiceCallState build() => const VoiceCallState(phase: VoiceCallPhase.ended);
 
   /// Ready checks plus the first listen. A dead mic ends the call with
   /// the permission-denied note; a dead TTS only marks [ttsSupported]
-  /// false (replies then pass through silently). Re-opening a ended
+  /// false (replies then pass through silently). Re-opening an ended
   /// call restarts it fresh.
   Future<void> start() async {
     if (_started && state.phase != VoiceCallPhase.ended) return;
@@ -215,7 +206,9 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   }
 
   /// Ends the call: STT and TTS stopped, phase ended. Idempotent — a
-  /// second call neither re-stops engines nor clobbers state.
+  /// second call neither re-stops engines nor clobbers state. A chat
+  /// run started by a voice turn is NOT stopped: the call is over, the
+  /// chat's own reply still lands in the transcript.
   Future<void> end() async {
     if (_ended) return;
     _ended = true;
@@ -231,6 +224,14 @@ class VoiceCallController extends Notifier<VoiceCallState> {
       // Nothing was speaking anyway.
     }
     _update((VoiceCallState s) => s.copyWith(phase: VoiceCallPhase.ended));
+  }
+
+  /// Closes a DEAD call's note: a call that never came up (mic denied)
+  /// leaves its error on screen so the user sees why; [dismiss] clears
+  /// it and hides the panel. end() alone keeps the note readable.
+  Future<void> dismiss() async {
+    await end();
+    _update((VoiceCallState s) => s.copyWith(error: null));
   }
 
   // ── STT callbacks ──────────────────────────────────────────────────────
@@ -294,26 +295,13 @@ class VoiceCallController extends Notifier<VoiceCallState> {
 
   Future<void> _runTurn(String transcript) async {
     _update((VoiceCallState s) => s.copyWith(lastTranscript: transcript));
-    // v1.58.0 — a parked execution approval is answered FIRST: the next
-    // utterance is either a clear decision or a prompt to give one.
-    if (state.pendingApproval != null) {
-      final OpenCodeApprovalDecision? decision = _approvalDecisionOf(
-        transcript,
-      );
-      if (decision != null) {
-        await _resumeExecution(decision);
-      } else {
-        await _speakAck('Say approve or deny', baseCode: _replyLanguage());
-      }
-      return;
-    }
     final VoiceLanguageCommand command = parseVoiceLanguageCommand(transcript);
     if (command.type != VoiceLanguageCommandType.none) {
       await _applyLanguageCommand(command);
       return;
     }
     final bool languageChanged = _observeLanguage(transcript);
-    await _askAgent(transcript, languageChanged: languageChanged);
+    await _runChatTurn(transcript, languageChanged: languageChanged);
   }
 
   // ── language commands ──────────────────────────────────────────────────
@@ -366,7 +354,8 @@ class VoiceCallController extends Notifier<VoiceCallState> {
 
   /// Folds the transcript into the consensus; true when the effective
   /// user language CHANGED on this turn (drives the STT restart and
-  /// the next prompt's switch notice). Null detections change nothing.
+  /// the reply directive's switch notice). Null detections change
+  /// nothing.
   bool _observeLanguage(String transcript) {
     final VoiceLanguageGuess? guess = _consensus.observe(transcript);
     final String? detected = guess?.code;
@@ -396,37 +385,114 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     }
   }
 
-  // ── the LLM turn ───────────────────────────────────────────────────────
+  // ── the chat turn (v1.59.0 chat-anchored path) ────────────────────────
 
-  Future<void> _askAgent(
+  /// Sends one (refined) utterance through the OPEN CHAT and speaks the
+  /// chat's own reply. The user message, the agent's streamed answer and
+  /// any tool/module output all land in the chat on screen exactly like
+  /// a typed turn — the voice call only adds the ears and the mouth.
+  Future<void> _runChatTurn(
     String transcript, {
     required bool languageChanged,
   }) async {
     final AppSettings settings = _settings();
-    // v1.58.0 — EXECUTION mode: with the OpenCode Serve engine and the
-    // execution toggle on, the utterance becomes an OBJECTIVE run on the
-    // connected VM through the multilingual bridge — the VM-facing
-    // instructions stay English while the reply is spoken in the user's
-    // language (see voice_opencode_bridge.dart).
-    if (settings.engine == LlmEngine.opencodeServe &&
-        settings.opencodeExecutionMode) {
-      await _runExecutionTask(transcript);
+    String text = transcript;
+    if (settings.voiceAiProcessing) {
+      text = await _refineWithAi(transcript);
+    }
+    // The call may have ended while the refinement was in flight.
+    if (state.phase == VoiceCallPhase.ended) return;
+    // A typed turn (or a history load) still running: WAIT — the chat
+    // pipeline is single-run per session, and queuing in front of it is
+    // exactly what a spoken message is allowed to do.
+    final bool idle = await _awaitChatIdle();
+    if (state.phase == VoiceCallPhase.ended) return;
+    if (!idle) {
+      _update(
+        (VoiceCallState s) => s.copyWith(
+          phase: VoiceCallPhase.listening,
+          error: _strings().voiceCallBusyTimeout,
+        ),
+      );
       return;
     }
-    final VoicePromptSpec spec = VoicePromptSpec(
-      userLanguage: state.userLanguage ?? 'en',
+    final String directive = voiceReplyDirective(
+      userLanguage: state.userLanguage ?? _initialMicLocale(),
       responseLanguage: state.pinnedLanguage ?? _settingsResponseCode(),
       translationTarget: state.translationTarget,
+      languageChanged: languageChanged,
     );
-    final String block = voiceChatPromptBlock(spec);
-    final String system = languageChanged
-        ? '$block\n\n${voiceLanguageSwitchNotice(state.userLanguage ?? 'en')}'
-        : block;
     _update((VoiceCallState s) => s.copyWith(phase: VoiceCallPhase.thinking));
-    // conversationKey is deliberately null: with the OpenCode Serve
-    // engine active the transport opens a THROWAWAY v1.56 session (the
-    // voice call is a side conversation, not a persisted chat); every
-    // other engine ignores the key entirely.
+    final ChatState chatBefore = ref.read(chatControllerProvider);
+    final int messagesBefore = chatBefore.messages.length;
+    await ref
+        .read(chatControllerProvider.notifier)
+        .send(text, voiceDirective: directive);
+    // The reply is in the chat regardless of what follows; the call
+    // only decides whether it is also SPOKEN.
+    if (state.phase == VoiceCallPhase.ended) return;
+    final ChatState chatAfter = ref.read(chatControllerProvider);
+    if (chatBefore.sessionId != null &&
+        chatAfter.sessionId != chatBefore.sessionId) {
+      // The user switched chats mid-turn: the reply is not on screen,
+      // speaking it here would be talking over the wrong conversation.
+      _update(
+        (VoiceCallState s) => s.copyWith(phase: VoiceCallPhase.listening),
+      );
+      return;
+    }
+    final String? reply = _replyOf(chatAfter, fromIndex: messagesBefore);
+    if (reply == null) {
+      // The run produced no answer (module command turn, or the chat
+      // refused it — the chat surface its own error on screen).
+      _update(
+        (VoiceCallState s) =>
+            s.copyWith(phase: VoiceCallPhase.listening, error: chatAfter.error),
+      );
+      return;
+    }
+    _update((VoiceCallState s) => s.copyWith(lastReply: reply, error: null));
+    await _speakReply(reply);
+  }
+
+  /// The last assistant reply appended to [chat] at or after
+  /// [fromIndex] — the answer THIS turn produced. Module outputs
+  /// (moduleName set) are infrastructure, not the agent's voice; empty
+  /// assistant bubbles are skipped. Null = this turn spoke no answer.
+  String? _replyOf(ChatState chat, {required int fromIndex}) {
+    for (int i = chat.messages.length - 1; i >= fromIndex; i--) {
+      final ChatMessage message = chat.messages[i];
+      if (message.role != Role.assistant) continue;
+      if (message.moduleName != null) continue;
+      final String content = message.content.trim();
+      if (content.isNotEmpty) return content;
+    }
+    return null;
+  }
+
+  /// True once the displayed chat is free to accept a new send (no run
+  /// in flight, no history load). Polls at 250ms up to 3 minutes; the
+  /// loop also stops the moment the call itself ends.
+  Future<bool> _awaitChatIdle() async {
+    const Duration step = Duration(milliseconds: 250);
+    const Duration limit = Duration(minutes: 3);
+    final Stopwatch clock = Stopwatch()..start();
+    while (true) {
+      if (state.phase == VoiceCallPhase.ended) return false;
+      final ChatState chat = ref.read(chatControllerProvider);
+      if (!chat.isRunning && !chat.isLoading) return true;
+      if (clock.elapsed >= limit) return false;
+      await Future<void>.delayed(step);
+    }
+  }
+
+  /// v1.59.0 AI-assisted processing: one provider call that cleans the
+  /// raw recognizer transcript — fillers, punctuation, mis-hearings —
+  /// before the utterance lands in the chat. Throws bubble to
+  /// [_runTurnGuarded]; a successful-but-empty answer keeps the raw
+  /// transcript.
+  Future<String> _refineWithAi(String transcript) async {
+    final AppSettings settings = _settings();
     final LlmConfig config = LlmConfig(
       baseUrl: settings.baseUrl,
       apiKey: settings.apiKey,
@@ -434,168 +500,33 @@ class VoiceCallController extends Notifier<VoiceCallState> {
       engine: settings.engine,
     );
     final List<Map<String, dynamic>> messages = <Map<String, dynamic>>[
-      <String, dynamic>{'role': 'system', 'content': system},
+      <String, dynamic>{
+        'role': 'system',
+        'content': voiceTranscriptRefinePrompt(
+          userLanguage: state.userLanguage ?? _initialMicLocale(),
+        ),
+      },
       <String, dynamic>{'role': 'user', 'content': transcript},
     ];
     final AssistantTurn turn = await ref
         .read(llmClientProvider)
         .complete(config: config, messages: messages);
-    final String reply = turn.content;
-    _update((VoiceCallState s) => s.copyWith(lastReply: reply, error: null));
-    await _speakReply(reply);
+    final String refined = _stripWrappingQuotes(turn.content.trim());
+    return refined.isEmpty ? transcript : refined;
   }
 
-  // ── execution-mode tasks (v1.58.0) ─────────────────────────────────────
-
-  /// Maps a spoken decision to the bridge's decision enum — plain
-  /// approve/deny words across the app's core languages; anything else
-  /// is NOT a decision (the caller asks again).
-  OpenCodeApprovalDecision? _approvalDecisionOf(String transcript) {
-    final String t = transcript.trim().toLowerCase().replaceAll('[.,!?]', '');
-    const Set<String> approveWords = <String>{
-      'approve',
-      'approved',
-      'yes',
-      'ok',
-      'okay',
-      'setuju',
-      'iya',
-      'ya',
-    };
-    const Set<String> denyWords = <String>{
-      'deny',
-      'denied',
-      'no',
-      'tolak',
-      'jangan',
-      'tidak',
-    };
-    if (approveWords.contains(t)) return OpenCodeApprovalDecision.approved;
-    if (denyWords.contains(t)) return OpenCodeApprovalDecision.denied;
-    return null;
-  }
-
-  /// Runs one utterance as an OpenCode Serve execution objective and
-  /// speaks the outcome in the effective reply language.
-  Future<void> _runExecutionTask(String transcript) async {
-    final AppSettings settings = _settings();
-    final LlmClient transport = ref.read(llmClientProvider);
-    if (transport is! OpenCodeServeClient) {
-      // Not the opencode transport (a test override, a provider swap):
-      // fall through to the plain side-chat path instead of crashing.
-      await _askAgentPlain(transcript);
-      return;
+  /// Models love to wrap their whole answer in quotes; the refine
+  /// contract forbids it, so this only strips a SYMMETRIC pair around
+  /// the whole text and keeps any quotes the user actually said.
+  String _stripWrappingQuotes(String text) {
+    if (text.length < 2) return text;
+    final String first = text[0];
+    final String last = text[text.length - 1];
+    if ((first == '"' || first == '\'') && first == last) {
+      return text.substring(1, text.length - 1).trim();
     }
-    _update((VoiceCallState s) => s.copyWith(phase: VoiceCallPhase.thinking));
-    final OpenCodeTaskRepository repository =
-        await OpenCodeTaskRepository.create();
-    final OpenCodeTaskRunner runner = OpenCodeTaskRunner(
-      client: transport,
-      repository: repository,
-    );
-    final VoiceOpenCodeRun run = await runVoiceOpenCodeTask(
-      runner: runner,
-      config: _executionConfig(settings),
-      userLanguage: _replyLanguage(),
-      objective: transcript,
-    );
-    await _applyExecutionRun(run, transcript);
+    return text;
   }
-
-  /// Resumes a parked approval with the user's decision.
-  Future<void> _resumeExecution(OpenCodeApprovalDecision decision) async {
-    final Map<String, String>? pending = state.pendingApproval;
-    final String? objective = state.pendingObjective;
-    _update(
-      (VoiceCallState s) => s.copyWith(
-        pendingApproval: null,
-        pendingObjective: null,
-        phase: VoiceCallPhase.thinking,
-      ),
-    );
-    if (pending == null || objective == null) {
-      await _speakAck('Task already closed', baseCode: _replyLanguage());
-      return;
-    }
-    final AppSettings settings = _settings();
-    final LlmClient transport = ref.read(llmClientProvider);
-    if (transport is! OpenCodeServeClient) {
-      await _speakAck('Task already closed', baseCode: _replyLanguage());
-      return;
-    }
-    final OpenCodeTaskRepository repository =
-        await OpenCodeTaskRepository.create();
-    final OpenCodeTaskRunner runner = OpenCodeTaskRunner(
-      client: transport,
-      repository: repository,
-    );
-    final VoiceOpenCodeRun run = await runVoiceOpenCodeTask(
-      runner: runner,
-      config: _executionConfig(settings),
-      userLanguage: _replyLanguage(),
-      objective: objective,
-      approvalDecision: decision,
-      pendingApproval: pending,
-    );
-    await _applyExecutionRun(run, objective);
-  }
-
-  /// Speaks one bridge outcome; the awaitingApproval run parks itself.
-  Future<void> _applyExecutionRun(
-    VoiceOpenCodeRun run,
-    String objective,
-  ) async {
-    if (run.status == 'awaitingApproval' && run.approval != null) {
-      final Map<String, String> approval = run.approval!;
-      _update(
-        (VoiceCallState s) => s.copyWith(
-          pendingApproval: approval,
-          pendingObjective: objective,
-          lastReply: run.rawReply ?? run.summary,
-          error: null,
-        ),
-      );
-      final String question =
-          'Approval required. Action: ${approval['action'] ?? ''}. '
-          'Consequences: ${approval['consequences'] ?? ''}. '
-          'Say approve or deny.';
-      await _speakReply(question);
-      return;
-    }
-    final String artifacts = run.artifacts.isEmpty
-        ? ''
-        : '\n\nArtifacts: ${run.artifacts.join(', ')}';
-    switch (run.status) {
-      case 'completed':
-        await _speakReply('${run.rawReply ?? run.summary}$artifacts');
-      case 'blocked':
-        await _speakReply('Blocked: ${run.summary}');
-      case 'aborted':
-        _finishTurn();
-      case 'failed':
-        _update(
-          (VoiceCallState s) =>
-              s.copyWith(phase: VoiceCallPhase.listening, error: run.summary),
-        );
-      default:
-        // running / pending — transient states the bridge never ends on;
-        // treat like completed-without-artifacts to stay robust.
-        await _speakReply(run.rawReply ?? run.summary);
-    }
-  }
-
-  /// The plain side-chat path — the pre-v1.58 _askAgent body minus the
-  /// language spec build, reused by the transport-fallback above.
-  Future<void> _askAgentPlain(String transcript) async {
-    await _askAgent(transcript, languageChanged: false);
-  }
-
-  LlmConfig _executionConfig(AppSettings settings) => LlmConfig(
-    baseUrl: settings.baseUrl,
-    apiKey: settings.apiKey,
-    model: settings.model,
-    engine: settings.engine,
-  );
 
   // ── TTS ────────────────────────────────────────────────────────────────
 
@@ -706,9 +637,16 @@ class VoiceCallController extends Notifier<VoiceCallState> {
 
   /// Mic locale for the first listen of a call: the pinned response
   /// language when one is set (the user usually speaks what they asked
-  /// for), otherwise English — the detector steers from there.
+  /// for), then the APP language when the registry knows it (an
+  /// Indonesian-speaking user's first utterance must be heard by the
+  /// Indonesian recognizer, not parsed as garbage English), then
+  /// English — the detector steers from there.
   String _initialMicLocale() {
-    return _settingsResponseCode() ?? 'en';
+    final String? pinned = _settingsResponseCode();
+    if (pinned != null) return pinned;
+    final String app = _settings().languageCode.trim().toLowerCase();
+    if (app.isNotEmpty && isKnownVoiceLanguage(app)) return app;
+    return 'en';
   }
 
   String _nameOf(String code) => voiceLanguageByCode(code)?.englishName ?? code;
@@ -730,8 +668,9 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   }
 }
 
-/// The call screen watches this; the entry point (S9's screen or any
-/// orchestrator-wired button) reads `.notifier` and calls [start].
+/// The chat-page panel watches this; the entry toggle (home shell app
+/// bar) reads `.notifier` and calls [VoiceCallController.start] /
+/// [VoiceCallController.end].
 final voiceCallControllerProvider =
     NotifierProvider<VoiceCallController, VoiceCallState>(
       VoiceCallController.new,

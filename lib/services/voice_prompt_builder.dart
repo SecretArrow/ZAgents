@@ -1,30 +1,25 @@
-/// v1.58.0 — pure builders for the multilingual voice-call directives.
+/// v1.59.0 — pure builders for the chat-anchored voice-call directives.
 library;
 
+/// The voice call is now ANCHORED IN THE OPEN CHAT: every settled
+/// utterance is sent through the normal chat pipeline (so the text is
+/// written into that chat) and the reply is spoken aloud. This library
+/// composes the two string artifacts that ride along:
 ///
-/// The voice system speaks the user's language while every machine it
-/// drives keeps speaking its own: this library composes the compact
-/// language-directive blocks the voice controllers PREPEND to prompts,
-/// so the model converses in the user's language without ever touching
-/// the technical fabric — file names, commands, protocol markers —
-/// that the run depends on.
-///
-/// Two consumers:
-/// - VOICE CHAT turns (non-execution): the controller prepends
-///   [voiceChatPromptBlock] to the chat or system prompt.
-/// - OpenCode EXECUTION turns: the voice bridge replaces the runner's
-///   bare 'protocol header + objective' composition with
-///   [voiceExecutionObjective] — the language block first, then the
-///   v1.57 protocol header ([openCodeTaskProtocolHeader]), then the
-///   objective — so the executing agent works autonomously in English
-///   internally while explaining itself in the user's language.
+/// - [voiceReplyDirective] — the block appended to the chat's system
+///   prompt while a voice turn runs: reply-language rules, the
+///   mid-call language-switch notice, translation mode and the
+///   spoken-style clause (the TTS reads what the model writes).
+/// - [voiceTranscriptRefinePrompt] — the system prompt of the
+///   AI-assisted processing call ([AppSettings.voiceAiProcessing]): the
+///   configured provider cleans the raw on-device recognizer transcript
+///   before it lands in the chat.
 ///
 /// Everything here is a pure string builder: no I/O, no state, no
 /// throws — byte-for-byte identical output for equal arguments, and
 /// unknown language codes degrade to English so a block never names a
 /// raw code back at the model.
 
-import 'opencode_approval.dart';
 import 'voice_languages.dart';
 
 /// The row every unknown code degrades to: English, the internal
@@ -51,22 +46,22 @@ String _namedLabel(VoiceLanguage language) =>
     ? language.englishName
     : '${language.englishName} (${language.nativeName})';
 
-/// Code-switching tolerance — shared by the chat and execution blocks.
+/// Code-switching tolerance — the user may mix languages mid-sentence.
 const String _kCodeSwitchClause =
     'Code-switching: the user may mix '
     'languages mid-sentence. Understand\n'
     'mixed-language utterances without complaint; never demand one '
     'language.';
 
-/// Identifier preservation — shared by the chat and execution blocks.
+/// Identifier preservation — technical identifiers stay verbatim.
 const String _kIdentifierClause =
     'Identifiers: never translate or '
     'alter technical identifiers — file names,\n'
     'paths, package names, APIs, commands, code and error text stay\n'
     'verbatim, exactly as given, whatever the reply language.';
 
-/// Spoken-conversation style — shared by the chat and execution
-/// blocks: the TTS reads what the model writes, so no markup.
+/// Spoken-conversation style — the TTS reads what the model writes, so
+/// the chat reply itself must stay speakable.
 const String _kVoiceStyleClause =
     'Voice style: this is a spoken '
     'conversation. Be concise and natural in\n'
@@ -75,79 +70,40 @@ const String _kVoiceStyleClause =
     'they\n'
     'are said aloud (\'dot slash lib\'), never as markup.';
 
-/// One language directive set for a call: what the user speaks, the
-/// language the assistant answers in, and whether a continuous
-/// translation rides along with every reply.
+/// The system-prompt block appended to the OPEN CHAT's system prompt
+/// while a voice-call turn runs through the chat pipeline.
 ///
-/// Codes are BASE BCP-47 codes ('id', not 'id-ID') resolved against
-/// [kVoiceLanguages]; unknown or blank codes degrade to English.
-class VoicePromptSpec {
-  const VoicePromptSpec({
-    required this.userLanguage,
-    this.responseLanguage,
-    this.translationTarget,
-    this.internalLanguage = 'en',
-  });
-
-  /// Base code the USER speaks ('id').
-  final String userLanguage;
-
-  /// Pinned response-language code, or null for AUTO mode — the reply
-  /// matches the language of each user turn.
-  final String? responseLanguage;
-
-  /// Continuous-translation target code, or null for none — every
-  /// reply gains a clearly separated translation in this language.
-  final String? translationTarget;
-
-  /// The language OpenCode instructions are built in — English by
-  /// default, kept for reliability; the builders here hard-code it.
-  final String internalLanguage;
-}
-
-/// The system-prompt block for VOICE CHAT turns (non-execution): the
-/// reply-language rule (AUTO turn-matching or the pinned language),
-/// the code-switching tolerance, the identifier preservation, the
-/// spoken style, and — when [VoicePromptSpec.translationTarget] is
-/// set — the continuous-translation rule.
-String voiceChatPromptBlock(VoicePromptSpec spec) {
-  final VoiceLanguage user = _languageOf(spec.userLanguage);
-  final String? pinned = spec.responseLanguage;
-  final String? target = spec.translationTarget;
+/// * [responseLanguage] — the PINNED reply language (a spoken command
+///   or the settings pin); null = AUTO, the reply follows the language
+///   of the user's current turn (named via [userLanguage] when known).
+/// * [translationTarget] — the live-translation target while
+///   translation mode is on; null = none.
+/// * [languageChanged] — true on the first turn after the detected
+///   user language flipped, so the model is told to switch too.
+///
+/// Always returns a non-empty block: even in plain AUTO mode the voice
+/// style clause must ride along, because the reply will be spoken.
+String voiceReplyDirective({
+  required String userLanguage,
+  String? responseLanguage,
+  String? translationTarget,
+  bool languageChanged = false,
+}) {
+  final VoiceLanguage user = _languageOf(userLanguage);
+  final VoiceLanguage? pinned = responseLanguage == null
+      ? null
+      : _languageOf(responseLanguage);
   return <String>[
-    'VOICE LANGUAGE RULES — v1.58.0',
+    'VOICE CALL REPLY RULES — v1.59.0',
     pinned == null
         ? _autoReplyClause(user)
-        : _pinnedReplyClause(user, _languageOf(pinned)),
+        : _pinnedReplyClause(user, pinned),
+    if (languageChanged) voiceLanguageSwitchNotice(user.code),
     _kCodeSwitchClause,
     _kIdentifierClause,
     _kVoiceStyleClause,
-    if (target != null) _translationClause(_languageOf(target)),
-  ].join('\n\n');
-}
-
-/// The block the OpenCode EXECUTION path prepends: everything the chat
-/// block teaches plus the execution split — converse with the user in
-/// [userLanguage] while internal instructions, code, commit messages
-/// and all VM-facing text stay English, and the ZAGENTS markers stay
-/// verbatim and English so the v1.57 detectors keep working.
-String voiceExecutionPromptBlock({required String userLanguage}) {
-  final VoiceLanguage user = _languageOf(userLanguage);
-  return <String>[
-    'VOICE EXECUTION LANGUAGE RULES — v1.58.0',
-    'Languages: converse with the user in ${_namedLabel(user)};\n'
-        'internal instructions, code, commit messages and all VM-facing '
-        'text\n'
-        'stay in English.',
-    _kCodeSwitchClause,
-    _kIdentifierClause,
-    _kVoiceStyleClause,
-    'Markers: report the run\'s result in ${user.englishName}, ending '
-        'the\n'
-        'run with the ZAGENTS markers exactly as the v1.57 protocol '
-        'spells\n'
-        'them — the markers themselves stay in English, never '
-        'translated.',
+    if (translationTarget != null)
+      _translationClause(_languageOf(translationTarget)),
   ].join('\n\n');
 }
 
@@ -159,16 +115,31 @@ String voiceLanguageSwitchNotice(String newCode) {
       'Switch your replies accordingly.';
 }
 
-/// Turn-1 objective wrapper for the voice execution bridge: the
-/// execution language block, a blank line, the v1.57 protocol header
-/// ([openCodeTaskProtocolHeader] — the same bytes the task runner
-/// composes today), another blank line, then the objective verbatim.
-String voiceExecutionObjective({
-  required String userLanguage,
-  required String objective,
-}) {
-  final String block = voiceExecutionPromptBlock(userLanguage: userLanguage);
-  return '$block\n\n${openCodeTaskProtocolHeader()}\n\n$objective';
+/// The system prompt of the AI-assisted processing call
+/// ([AppSettings.voiceAiProcessing]): the configured provider receives
+/// the raw on-device transcript of ONE utterance and answers with the
+/// corrected utterance ONLY.
+///
+/// [userLanguage] is the best-known language of the utterance (detected
+/// base code, or the initial mic locale guess); unknown codes degrade
+/// to the English row inside the prompt, so the instruction itself
+/// always names a real language.
+String voiceTranscriptRefinePrompt({String? userLanguage}) {
+  final VoiceLanguage language = _languageOf(userLanguage ?? 'en');
+  return <String>[
+    'You are the speech post-processor of a voice call. You receive the '
+    'raw transcript of ONE spoken utterance as heard by an on-device '
+    'speech recognizer, most likely in ${_namedLabel(language)}.',
+    'Clean it up: remove filler words (um, uh, ehm, ano), fix '
+    'capitalization, punctuation and spacing, and repair obvious '
+    'mis-hearings (homophone slips, broken word splits, wrong '
+    'recognizer-language artifacts).',
+    'Never translate the utterance, never answer it, never explain, '
+    'never add quotation marks or commentary of any kind. If the '
+    'transcript is already clean, return it unchanged.',
+    'Reply with the corrected utterance text ONLY — nothing else is '
+    'readable by the caller.',
+  ].join('\n\n');
 }
 
 /// AUTO reply rule: follow the language of each user turn.

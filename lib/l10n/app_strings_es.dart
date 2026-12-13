@@ -2071,6 +2071,11 @@ class AppStringsEs implements AppStrings {
   @override
   String get voiceNoTtsEngine =>
       'No hay ningún motor de texto a voz instalado en el dispositivo';
+  @override
+  String get voiceAiProcessingLabel => 'Pulir el habla con la IA';
+  @override
+  String get voiceAiProcessingHint =>
+      'El proveedor de IA limpia cada frase (muletillas, puntuación, palabras mal oídas) antes de entrar al chat — desactivado usa la transcripción local sin corregir';
 
   // -- Voice call screen (v1.58.0) -------------------------------------
   @override
@@ -2101,6 +2106,9 @@ class AppStringsEs implements AppStrings {
   @override
   String get voiceCallHint =>
       'Habla con libertad — el agente responde en voz alta';
+  @override
+  String get voiceCallBusyTimeout =>
+      'El chat estuvo ocupado demasiado tiempo — dilo de nuevo en un momento';
 
   // -- Chat voice-call entry (v1.58.0) ---------------------------------
   @override
@@ -2108,4 +2116,6 @@ class AppStringsEs implements AppStrings {
   @override
   String get voiceEntryCallHint =>
       'Habla con el agente y escucha sus respuestas en voz alta';
+  @override
+  String get voiceEntryEndCall => 'Terminar llamada de voz';
 }

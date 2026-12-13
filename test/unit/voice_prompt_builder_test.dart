@@ -1,21 +1,24 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zagents/services/opencode_approval.dart';
 import 'package:zagents/services/voice_prompt_builder.dart';
 
+/// v1.59.0 — the two builders the chat-anchored voice call uses:
+/// [voiceReplyDirective] (appended to the chat run's system prompt) and
+/// [voiceTranscriptRefinePrompt] (the AI-assisted processing call that
+/// cleans the raw recognizer transcript before it lands in the chat).
 void main() {
-  group('voiceChatPromptBlock', () {
+  group('voiceReplyDirective', () {
     test('auto mode names the user language', () {
-      final String block = voiceChatPromptBlock(
-        const VoicePromptSpec(userLanguage: 'id'),
-      );
+      final String block = voiceReplyDirective(userLanguage: 'id');
 
       expect(block, contains('Indonesian'));
       expect(block, contains('Bahasa Indonesia'));
+      expect(block, contains('v1.59.0'));
     });
 
     test('pinned mode names the pinned response language', () {
-      final String block = voiceChatPromptBlock(
-        const VoicePromptSpec(userLanguage: 'id', responseLanguage: 'es'),
+      final String block = voiceReplyDirective(
+        userLanguage: 'id',
+        responseLanguage: 'es',
       );
 
       expect(block, contains('Indonesian'));
@@ -23,18 +26,14 @@ void main() {
     });
 
     test('carries the code-switching clause', () {
-      final String block = voiceChatPromptBlock(
-        const VoicePromptSpec(userLanguage: 'en'),
-      );
+      final String block = voiceReplyDirective(userLanguage: 'en');
 
       expect(block, contains('mix languages mid-sentence'));
       expect(block, contains('never demand one language'));
     });
 
     test('carries the identifier-preservation clause', () {
-      final String block = voiceChatPromptBlock(
-        const VoicePromptSpec(userLanguage: 'en'),
-      );
+      final String block = voiceReplyDirective(userLanguage: 'en');
 
       expect(block, contains('never translate'));
       expect(block, contains('file names'));
@@ -42,58 +41,105 @@ void main() {
       expect(block, contains('verbatim'));
     });
 
+    test('always carries the spoken-style clause (TTS reads the reply)',
+        () {
+      final String block = voiceReplyDirective(userLanguage: 'en');
+
+      expect(block, contains('Voice style'));
+      expect(block, contains('no markdown'));
+    });
+
     test('omits the translation clause without a target', () {
-      final String block = voiceChatPromptBlock(
-        const VoicePromptSpec(userLanguage: 'id'),
-      );
+      final String block = voiceReplyDirective(userLanguage: 'id');
 
       expect(block.contains('Translation:'), isFalse);
     });
 
     test('adds the translation clause naming the target', () {
-      final String block = voiceChatPromptBlock(
-        const VoicePromptSpec(userLanguage: 'id', translationTarget: 'ja'),
+      final String block = voiceReplyDirective(
+        userLanguage: 'id',
+        translationTarget: 'ja',
       );
 
       expect(block, contains('Translation:'));
       expect(block, contains('Japanese'));
     });
 
-    test('an unknown user language degrades to English', () {
-      final String block = voiceChatPromptBlock(
-        const VoicePromptSpec(userLanguage: 'xx'),
+    test('a language change rides the switch notice', () {
+      final String block = voiceReplyDirective(
+        userLanguage: 'id',
+        languageChanged: true,
       );
+
+      expect(block, contains('Language switch'));
+      expect(block, contains('Indonesian'));
+      expect(
+        block.contains('Language switch'),
+        isTrue,
+        reason: 'exactly one switch notice',
+      );
+    });
+
+    test('no language-change notice by default', () {
+      final String block = voiceReplyDirective(userLanguage: 'id');
+
+      expect(block.contains('Language switch'), isFalse);
+    });
+
+    test('an unknown user language degrades to English', () {
+      final String block = voiceReplyDirective(userLanguage: 'xx');
 
       expect(block, contains('English'));
       expect(block.contains('xx'), isFalse);
     });
 
-    test('equal specs build byte-for-byte equal blocks', () {
-      const VoicePromptSpec spec = VoicePromptSpec(userLanguage: 'id');
-
-      expect(voiceChatPromptBlock(spec), voiceChatPromptBlock(spec));
+    test('equal arguments build byte-for-byte equal blocks', () {
+      expect(
+        voiceReplyDirective(userLanguage: 'id', responseLanguage: 'es'),
+        voiceReplyDirective(userLanguage: 'id', responseLanguage: 'es'),
+      );
     });
   });
 
-  group('voiceExecutionPromptBlock', () {
-    test('pins the user language and the English internal rule', () {
-      final String block = voiceExecutionPromptBlock(userLanguage: 'id');
+  group('voiceTranscriptRefinePrompt', () {
+    test('names the utterance language', () {
+      final String prompt = voiceTranscriptRefinePrompt(userLanguage: 'id');
 
-      expect(block, contains('Indonesian'));
-      expect(block, contains('stay in English'));
+      expect(prompt, contains('Indonesian'));
+      expect(prompt, contains('Bahasa Indonesia'));
     });
 
-    test('keeps the ZAGENTS marker preservation sentence', () {
-      final String block = voiceExecutionPromptBlock(userLanguage: 'id');
+    test('forbids translating, answering and commentary', () {
+      final String prompt = voiceTranscriptRefinePrompt(userLanguage: 'en');
 
-      expect(block, contains('ZAGENTS'));
-      expect(block, contains('never translated'));
+      expect(prompt, contains('Never translate'));
+      expect(prompt, contains('never answer'));
+      expect(prompt, contains('nothing else'));
     });
 
-    test('an unknown user language degrades to English', () {
-      final String block = voiceExecutionPromptBlock(userLanguage: 'zz');
+    test('demands the corrected utterance only', () {
+      final String prompt = voiceTranscriptRefinePrompt(userLanguage: 'en');
 
-      expect(block, contains('English'));
+      expect(prompt, contains('filler words'));
+      expect(prompt, contains('mis-hearings'));
+      expect(prompt, contains('corrected utterance'));
+    });
+
+    test('a null or unknown language degrades to English', () {
+      final String prompt = voiceTranscriptRefinePrompt(userLanguage: null);
+
+      expect(prompt, contains('English'));
+      expect(
+        voiceTranscriptRefinePrompt(userLanguage: 'zz'),
+        contains('English'),
+      );
+    });
+
+    test('deterministic for equal arguments', () {
+      expect(
+        voiceTranscriptRefinePrompt(userLanguage: 'id'),
+        voiceTranscriptRefinePrompt(userLanguage: 'id'),
+      );
     });
   });
 
@@ -105,45 +151,6 @@ void main() {
 
     test('falls back to English for unknown codes', () {
       expect(voiceLanguageSwitchNotice('qq'), contains('English'));
-    });
-  });
-
-  group('voiceExecutionObjective', () {
-    test('composes language block, protocol and objective in order', () {
-      final String out = voiceExecutionObjective(
-        userLanguage: 'id',
-        objective: 'Add the login screen and verify it builds',
-      );
-      final int blockAt = out.indexOf(
-        voiceExecutionPromptBlock(userLanguage: 'id'),
-      );
-      final int markerAt = out.indexOf('ZAGENTS-COMPLETE:');
-      final int objectiveAt = out.indexOf('Add the login screen');
-
-      expect(blockAt, 0);
-      expect(markerAt, greaterThan(blockAt));
-      expect(objectiveAt, greaterThan(markerAt));
-      expect(out, contains(openCodeTaskProtocolHeader()));
-    });
-
-    test('keeps a multi-line objective intact', () {
-      const String objective =
-          'Fix the failing widget test.\n'
-          'Then run flutter test and report the result.';
-      final String out = voiceExecutionObjective(
-        userLanguage: 'id',
-        objective: objective,
-      );
-
-      expect(out.contains(objective), isTrue);
-      expect(out.endsWith(objective), isTrue);
-    });
-
-    test('deterministic for equal arguments', () {
-      expect(
-        voiceExecutionObjective(userLanguage: 'id', objective: 'ship it'),
-        voiceExecutionObjective(userLanguage: 'id', objective: 'ship it'),
-      );
     });
   });
 }

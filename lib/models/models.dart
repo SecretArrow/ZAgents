@@ -1048,6 +1048,10 @@ class AppSettings {
     this.voiceTtsVoice = '',
     this.voiceSpeechRate = 0.5,
     this.voiceTranslationMode = 'off',
+    // v1.59.0 — AI-assisted voice processing: the raw STT transcript is
+    // cleaned up by the configured AI provider before it is sent into the
+    // open chat, instead of trusting the on-device recognizer verbatim.
+    this.voiceAiProcessing = true,
     List<ProviderPreset>? presets,
   }) : presets = presets ?? _defaultPresets();
 
@@ -1184,6 +1188,12 @@ class AppSettings {
   /// turn).
   final String voiceTranslationMode;
 
+  /// v1.59.0 — when true (default) each settled utterance is first refined
+  /// by the AI provider (filler removal, punctuation, misrecognition
+  /// fixes) before it lands in the open chat; when false the raw local
+  /// recognizer transcript is sent verbatim.
+  final bool voiceAiProcessing;
+
   /// Provider presets, each with its own API key. The active connection is
   /// still [providerName]/[baseUrl]/[apiKey]/[model]; switching a preset
   /// copies its values into the active fields.
@@ -1230,6 +1240,7 @@ class AppSettings {
     String? voiceTtsVoice,
     double? voiceSpeechRate,
     String? voiceTranslationMode,
+    bool? voiceAiProcessing,
     List<ProviderPreset>? presets,
   }) => AppSettings(
     providerName: providerName ?? this.providerName,
@@ -1266,6 +1277,7 @@ class AppSettings {
     voiceTtsVoice: voiceTtsVoice ?? this.voiceTtsVoice,
     voiceSpeechRate: voiceSpeechRate ?? this.voiceSpeechRate,
     voiceTranslationMode: voiceTranslationMode ?? this.voiceTranslationMode,
+    voiceAiProcessing: voiceAiProcessing ?? this.voiceAiProcessing,
     presets: presets ?? this.presets,
   );
 
@@ -1302,6 +1314,7 @@ class AppSettings {
     'voiceTtsVoice': voiceTtsVoice,
     'voiceSpeechRate': voiceSpeechRate,
     'voiceTranslationMode': voiceTranslationMode,
+    'voiceAiProcessing': voiceAiProcessing,
     'presets': presets.map((p) => p.toJson()).toList(),
   };
 
@@ -1345,6 +1358,7 @@ class AppSettings {
           ? (json['voiceSpeechRate'] as num).toDouble()
           : 0.5,
       voiceTranslationMode: json['voiceTranslationMode'] as String? ?? 'off',
+      voiceAiProcessing: json['voiceAiProcessing'] as bool? ?? true,
       presets: (json['presets'] as List<dynamic>?)
           ?.whereType<Map<String, dynamic>>()
           .map(ProviderPreset.fromJson)
@@ -1430,6 +1444,8 @@ class AppSettings {
       voiceTtsVoice: voiceTtsVoice,
       voiceSpeechRate: voiceSpeechRate,
       voiceTranslationMode: voiceTranslationMode,
+      // v1.59.0 — forwarded per the RULE above.
+      voiceAiProcessing: voiceAiProcessing,
       presets: merged,
     );
   }

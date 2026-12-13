@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,8 +9,9 @@ import '../../l10n/app_strings.dart';
 import '../../models/models.dart';
 import '../../services/agent_controller.dart'
     show ChatState, ConfirmationRequest, ModuleSetupRequest;
+import '../../services/voice_call_controller.dart'
+    show VoiceCallController, VoiceCallPhase, VoiceCallState;
 import '../theme.dart';
-import 'voice_call_screen.dart';
 import '../widgets/agent_toggle.dart';
 import '../widgets/chat_body.dart';
 import '../widgets/chat_drawer.dart';
@@ -17,6 +20,7 @@ import '../widgets/model_picker.dart';
 import '../widgets/module_repair_card.dart';
 import '../widgets/module_setup_sheet.dart';
 import '../widgets/app_message.dart';
+import '../widgets/voice_call_panel.dart';
 import '../../services/update_checker.dart' show UpdateCheckResult;
 import 'providers_screen.dart';
 import 'settings_screen.dart';
@@ -72,9 +76,32 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
+  /// v1.59.0 — toggles the chat-anchored voice call: active ends it,
+  /// otherwise starts it (ready probes run, then the mic opens). Fire
+  /// and forget — the inline panel renders every phase transition.
+  void _toggleVoiceCall() {
+    final VoiceCallController controller =
+        ref.read(voiceCallControllerProvider.notifier);
+    if (ref.read(voiceCallControllerProvider).phase ==
+        VoiceCallPhase.ended) {
+      unawaited(controller.start());
+    } else {
+      unawaited(controller.end());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppStrings strings = stringsOf(context);
+    // v1.59.0 — one narrow listener for the call phase: the entry icon,
+    // tooltip and the inline panel render off it. Phase is the only
+    // field the shell needs; transcript/phase churn inside a turn never
+    // rebuilds the shell itself (the panel has its own watch).
+    final bool voiceCallActive = ref.watch(
+      voiceCallControllerProvider.select(
+        (VoiceCallState s) => s.phase != VoiceCallPhase.ended,
+      ),
+    );
     // Narrow screens: drop decorative elements (brand mark, quick language
     // menu — still available in Settings) so the app bar can never overflow
     // into the action icons or behind the status bar area.
@@ -189,17 +216,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           actions: <Widget>[
             const AgentModeToggle(),
             if (showLanguageMenu) const _LanguageMenu(),
-            // v1.58.0 — the multilingual voice call entry: one tap opens
-            // the full-screen call (mic, live detection, spoken replies).
+            // v1.59.0 — the chat-anchored voice call entry: one tap
+            // STARTS the call as an inline panel on THIS page (the open
+            // chat stays on screen; every utterance is written into it),
+            // a second tap ends it. Never a route push — the call is a
+            // mode of the chat page, not another activity.
             // Hidden below 360dp: the app bar's action row is exactly full
             // at that width and the call surface is pointless on a tiny
             // layout anyway (layout_safety_test pins this).
             if (MediaQuery.widthOf(context) >= 360)
               IconButton(
                 key: const Key('voice-call-entry'),
-                icon: const Icon(Icons.phone_in_talk_outlined),
-                tooltip: strings.voiceEntryCall,
-                onPressed: () => VoiceCallScreen.open(context),
+                icon: Icon(
+                  voiceCallActive
+                      ? Icons.call_end_rounded
+                      : Icons.phone_in_talk_outlined,
+                  color: voiceCallActive ? kAccentColor : null,
+                ),
+                tooltip: voiceCallActive
+                    ? strings.voiceEntryEndCall
+                    : strings.voiceEntryCall,
+                onPressed: () => _toggleVoiceCall(),
               ),
             IconButton(
               icon: const Icon(Icons.settings_outlined),
@@ -219,6 +256,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               const ModuleRepairCard(),
               const _ConfirmationCard(),
               const _ModuleSetupBanner(),
+              // v1.59.0 — the chat-anchored voice call panel: renders
+              // only while a call is live; the spoken exchange lands in
+              // the chat above it.
+              const VoiceCallPanel(),
               const Composer(),
             ],
           ),

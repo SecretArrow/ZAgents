@@ -75,9 +75,11 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
     });
   }
 
-  /// The settings-write half, narrowed to the v1.58.0 voice fields: the
-  /// same immediate-persistence pattern as SettingsScreen._commit.
+  /// The settings-write half, narrowed to the v1.58/v1.59 voice
+  /// fields: the same immediate-persistence pattern as
+  /// SettingsScreen._commit.
   void _commit({
+    bool? voiceAiProcessing,
     bool? voiceAutoDetect,
     String? voiceResponseLanguage,
     String? voiceTtsVoice,
@@ -89,6 +91,7 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
         .read(settingsProvider.notifier)
         .update(
           current.copyWith(
+            voiceAiProcessing: voiceAiProcessing,
             voiceAutoDetect: voiceAutoDetect,
             voiceResponseLanguage: voiceResponseLanguage,
             voiceTtsVoice: voiceTtsVoice,
@@ -196,6 +199,27 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: <Widget>[
+            // -- AI-assisted processing (v1.59.0) ---------------------
+            // ON (default): each utterance is refined by the configured
+            // AI provider before it lands in the open chat. OFF: the raw
+            // on-device recognizer transcript is sent verbatim.
+            _card(
+              child: SwitchListTile(
+                key: const Key('voice-ai-processing-toggle'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(strings.voiceAiProcessingLabel),
+                subtitle: Text(
+                  strings.voiceAiProcessingHint,
+                  key: const Key('voice-ai-processing-value'),
+                  style: TextStyle(fontSize: 12, color: palette.muted),
+                ),
+                value: settings.voiceAiProcessing,
+                onChanged: (bool value) =>
+                    _commit(voiceAiProcessing: value),
+              ),
+            ),
+            const SizedBox(height: 16),
+
             // -- Recognition ------------------------------------------
             _card(
               child: SwitchListTile(
