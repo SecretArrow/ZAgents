@@ -114,13 +114,12 @@ class VoiceEchoGuard {
     return heardWords.every(spokenWords.contains);
   }
 
-  /// Share of [heard] words that match [spoken] words IN ORDER,
-  /// tolerating seam garbles the recognizer makes of the reply's own
-  /// words: a word matches when it is the spoken word itself, a PREFIX
-  /// of one ("buat" for "buatkan"), or a short SUFFIX of one ("kan"
-  /// for "buatkan"). The dominant direction is the echo's: the
-  /// reply's words came first, the recognizer merely garbled their
-  /// seams.
+  /// Share of [heard] words that match [spoken] words IN ORDER, where
+  /// a word matches when it is the spoken word itself (exact — the
+  /// cursor moves on) or a SEAM of one ("buat" / "kan" for "buatkan" —
+  /// counts WITHOUT consuming the spoken word, because one reply word
+  /// the recognizer split can feed SEVERAL heard words: "buat kan"
+  /// must both score against the single "buatkan").
   double _wordCoverage(String heard, String spoken) {
     final List<String> heardWords = _words(heard);
     final List<String> spokenWords = _words(spoken);
@@ -131,9 +130,13 @@ class VoiceEchoGuard {
     int spokenAt = 0;
     for (final String word in heardWords) {
       for (int i = spokenAt; i < spokenWords.length; i++) {
-        if (_wordMatches(word, spokenWords[i])) {
+        if (word == spokenWords[i]) {
           matched++;
           spokenAt = i + 1;
+          break;
+        }
+        if (_isSeamOf(word, spokenWords[i])) {
+          matched++;
           break;
         }
       }
@@ -141,13 +144,10 @@ class VoiceEchoGuard {
     return matched / heardWords.length;
   }
 
-  /// Echo-seam tolerance for one word pair: exact, a ≥4-char prefix of
-  /// the spoken word, or a ≥3-char suffix of it (a suffix must not be
-  /// the whole heard word — that is the exact case).
-  bool _wordMatches(String word, String target) {
-    if (word == target) {
-      return true;
-    }
+  /// True when [word] is a front or back seam of [target] — the
+  /// recognizer heard the word's start (≥4 chars) or its tail (≥3
+  /// chars, strictly shorter than the word) alone.
+  bool _isSeamOf(String word, String target) {
     if (word.length >= 4 && target.startsWith(word)) {
       return true;
     }
