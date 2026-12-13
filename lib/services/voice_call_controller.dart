@@ -12,6 +12,7 @@ import '../l10n/app_strings.dart' show AppStrings, appStringsFor;
 import '../models/models.dart' show AppSettings, ChatMessage, Role;
 import 'agent_controller.dart' show ChatState;
 import 'llm_client.dart' show AssistantTurn, LlmConfig;
+import 'voice_echo_guard.dart' show VoiceEchoGuard;
 import 'voice_language_commands.dart'
     show
         VoiceLanguageCommand,
@@ -119,9 +120,11 @@ class VoiceCallState {
   );
 }
 
-/// v1.59.0 — drives one whole voice call, ANCHORED IN THE OPEN CHAT:
+/// v1.60.0 — drives one whole voice call, ANCHORED IN THE OPEN CHAT:
 /// the call never leaves the chat page, every utterance is written into
-/// the chat that is on screen, and the chat's own reply is spoken aloud.
+/// the chat that is on screen, and the chat's own reply is spoken
+/// aloud. It is a REAL two-way line: always on, always listening,
+/// turn after turn — and only the hang-up ([end]) stops it.
 ///
 /// Turn loop ([VoiceSttService.listen]'s `onFinal`):
 /// 1. [parseVoiceLanguageCommand] runs FIRST. Language switches pin the
@@ -145,15 +148,33 @@ class VoiceCallState {
 ///    into.
 /// 5. The run's final reply message is extracted; phase speaking; TTS
 ///    voices it in the effective language at the settings voice/rate;
-///    then the call listens again. The mic stays open through thinking
-///    and speaking, so a final during speaking BARGES IN: TTS is cut
-///    first, the new turn follows.
+///    then the call listens again.
+///
+/// v1.60.0 — the line is CONTINUOUS and two-way:
+/// * the mic runs in call mode ([VoiceSttService.listen]'s
+///   `autoRestart: true`): the platform ends a dictation session after
+///   EVERY settled utterance, silence timeout and error on Android, and
+///   the service re-arms itself each time — one conversation's ears
+///   from "hello" to hang-up, never a one-shot dictation;
+/// * the mic stays open through thinking and speaking, so a final
+///   during speaking BARGES IN: TTS is cut first, the new turn follows;
+/// * an open mic over an open speaker hears the call's own voice, so
+///   every settled transcript passes [VoiceEchoGuard] first — the
+///   assistant's own words are dropped as self-audio instead of
+///   becoming a turn it would answer itself with;
+/// * nothing but the hang-up ends the call: failures surface on the
+///   panel's error line and the line stays open.
 ///
 /// Everything is guarded — no throw escapes any method — and [end] is
 /// idempotent. Deterministic seams for tests: `llmClientProvider`,
 /// `voiceSttServiceProvider`, `voiceTtsServiceProvider` overrides.
 class VoiceCallController extends Notifier<VoiceCallState> {
   final VoiceLanguageConsensus _consensus = VoiceLanguageConsensus();
+
+  /// v1.60.0 — the self-audio shield: the mic hears the speaker's own
+  /// voice during speaking, so every settled transcript passes here
+  /// before it may become a turn (see [VoiceEchoGuard]).
+  final VoiceEchoGuard _echoGuard = VoiceEchoGuard();
 
   /// v1.59.3 — waiter registry fed by the chat state stream (see
   /// [build]): busy-wait and turn-outcome waiters register a release
@@ -267,18 +288,35 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   /// One settled transcript — the whole turn entry point.
   void _onFinal(String transcript) {
     if (state.phase == VoiceCallPhase.ended) return;
+    final String trimmed = transcript.trim();
+    // Recognizer noise — an empty transcript is never a turn.
+    if (trimmed.isEmpty) return;
+    // The mic heard the call's own voice through the speaker —
+    // self-audio, not the user. The line stays open; the echo just
+    // never becomes a turn the agent would answer itself with.
+    if (_echoGuard.swallows(trimmed)) return;
     if (state.phase == VoiceCallPhase.speaking) {
       // Barge-in: cut the current utterance BEFORE the new turn runs.
       _cutSpeech();
     }
     // Newest un-started final wins; older ones were overtaken mid-air.
-    _pendingFinal = transcript;
+    _pendingFinal = trimmed;
     _pumpTurns();
   }
 
   /// Recognizer noise that never deserves an error line.
   void _onSttError(String error) {
-    if (error == 'error_no_match' || error == 'error_speech_timeout') return;
+    if (error == 'error_no_match' || error == 'error_speech_timeout') {
+      return;
+    }
+    // v1.60.0 — the continuous mic gave up re-arming: surface a
+    // human line, and keep the CALL up (only the hang-up ends it).
+    if (error == 'error_listening_failed') {
+      _update(
+        (VoiceCallState s) => s.copyWith(error: _strings().voiceCallMicLost),
+      );
+      return;
+    }
     _update((VoiceCallState s) => s.copyWith(error: error));
   }
 
@@ -391,7 +429,9 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   }
 
   /// (Re-)aims the mic at [localeCode] — the STT service's own live
-  /// language switch (stop + fresh listen). Failure keeps the previous
+  /// language switch (stop + fresh listen), in CALL MODE: the mic
+  /// re-arms itself after every platform session end until the call's
+  /// hang-up (v1.60.0's continuous line). Failure keeps the previous
   /// locale; recognition continues either way.
   Future<void> _listenIn(String localeCode) async {
     try {
@@ -399,6 +439,7 @@ class VoiceCallController extends Notifier<VoiceCallState> {
           .read(voiceSttServiceProvider)
           .listen(
             localeCode: localeCode,
+            autoRestart: true,
             onPartial: _onPartial,
             onFinal: _onFinal,
             onError: _onSttError,
@@ -680,6 +721,10 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     final AppSettings settings = _settings();
     final double rate = _clampRate(settings.voiceSpeechRate);
     final String voice = settings.voiceTtsVoice.trim();
+    // The mic stays open through the utterance (barge-in needs ears),
+    // so the shield must know exactly what the speaker is putting
+    // out while it puts it out.
+    _echoGuard.beganSpeaking(text);
     try {
       await tts.speak(
         text,
@@ -689,6 +734,8 @@ class VoiceCallController extends Notifier<VoiceCallState> {
       );
     } catch (_) {
       // The engine is gone — the call simply goes on muted.
+    } finally {
+      _echoGuard.finishedSpeaking();
     }
   }
 
@@ -707,6 +754,9 @@ class VoiceCallController extends Notifier<VoiceCallState> {
 
   /// Barge-in: cut the current utterance without waiting for it.
   void _cutSpeech() {
+    // What is cut stops being spoken NOW — the shield's tail window
+    // starts here, not at the engine's own convenience.
+    _echoGuard.finishedSpeaking();
     try {
       unawaited(ref.read(voiceTtsServiceProvider).stop());
     } catch (_) {

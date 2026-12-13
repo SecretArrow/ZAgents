@@ -49,6 +49,23 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
     di-reconcile ke sesi (`POST /api/session/{id}/model`); server kehilangan
     sesi (404) → sesi baru dibuat otomatis (self-heal); dan sesi server
     dihapus saat chat dihapus.
+  - **Panggilan suara kontinu dua arah (v1.60.0)** — panggilan kini benar-benar
+    seperti telepon dua orang: **selalu aktif** dari diangkat sampai ditutup.
+    Di Android, platform mengakhiri sesi pengenalan suara setiap kali ucapan
+    selesai, diam terlalu lama, atau error — karena itu sebelumnya mikrofon
+    tuli setelah ucapan pertama (terasa seperti dikte sekali jalan). Kini
+    layar suara menyusun ulang (re-arm) mikrofonnya sendiri setiap kali sesi
+    berakhir — locale sama, jeda 300 ms, anggaran 5 penolakan lalu pesan
+    "Masukan suara tidak tersedia" (panggilan tetap terbuka) — jadi Anda
+    terus bicara, tiap ucapan tetap ditulis ke chat yang terbuka, jawaban
+    tetap dibacakan, dan **hanya tombol tutup telepon yang menghentikan
+    panggilan**. Karena mikrofon tetap terbuka saat TTS berbicara (agar bisa
+    menyela), ada **perisai self-audio**: transkrip yang ternyata gema dari
+    balasan yang sedang/barusan diucapkan — persis, potongan kata, atau hasil
+    dengar kacau — dibuang dan tidak dijadikan giliran, sehingga agent tidak
+    pernah menjawab suaranya sendiri. Mikrofon yang pernah gagal di-probe
+    (izin belum diberikan / engine sibuk) kini dicoba ulang saat panggilan
+    berikutnya tanpa restart aplikasi.
   - **Multilingual real-time voice call system (v1.58.0)** — the app-bar
     phone button opens a full-duplex voice call: speak in any of ~40
     registered languages (id, en, ms, ja, ko, zh + yue, th, vi, fil, hi,

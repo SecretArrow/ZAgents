@@ -33,6 +33,11 @@ import '../../test/support/test_doubles.dart'
 ///  * an ordinary Indonesian turn: user message + reply land in the
 ///    open chat, the reply is spoken, the system prompt carries the
 ///    voice reply directive, and the mic re-aims to id_ID;
+///  * v1.60.0 continuous-call flow: the platform ends the recognizer
+///    session after every utterance (Android dictation) — the call
+///    re-arms its own mic, DROPS the echo of its own spoken reply
+///    (never answers itself), and a second turn runs over the same
+///    open line until the hang-up button;
 ///  * AI processing (default ON): the raw transcript is refined by the
 ///    provider first (call 1), the cleaned text is what lands in the
 ///    chat (call 2);
@@ -82,7 +87,14 @@ void main() {
         // deterministically — the in-memory double (built for exactly
         // this) makes every send/adopt/persist resolve in microtasks.
         chatStoreProvider.overrideWithValue(InMemoryChatStore()),
-        voiceSttServiceProvider.overrideWithValue(VoiceSttService(engine: stt)),
+        // The 50ms re-arm gap lets the continuous-call flow drive the
+        // mic's self-re-arm deterministically inside pump slices.
+        voiceSttServiceProvider.overrideWithValue(
+          VoiceSttService(
+            engine: stt,
+            rearmGap: const Duration(milliseconds: 50),
+          ),
+        ),
         voiceTtsServiceProvider.overrideWithValue(VoiceTtsService(engine: tts)),
       ],
       child: const ZAgentsApp(),
@@ -108,6 +120,19 @@ void main() {
   /// until the first speak lands, then settle whatever frames remain.
   Future<void> flushSpeak(WidgetTester tester) async {
     for (int i = 0; i < 30 && tts.log.isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 30),
+    );
+  }
+
+  /// Same flush for the SECOND spoken reply of a call (waits for the
+  /// second speak entry, not the first).
+  Future<void> flushSecondSpeak(WidgetTester tester) async {
+    for (int i = 0; i < 30 && tts.speakCount < 2; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     await tester.pumpAndSettle(
@@ -193,6 +218,73 @@ void main() {
       // Auto-detection steered the mic into Indonesian.
       expect(stt.listenLocaleIds, <String>['en_US', 'id_ID']);
       expect(find.text('Listening…'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a continuous call: the mic re-arms after every utterance, never '
+    'hears itself, and a second turn runs — only hang-up stops it',
+    (WidgetTester tester) async {
+      final ScriptedLlmClient llm = ScriptedLlmClient(<AssistantTurn>[
+        AssistantTurn(content: 'Baik, saya buatkan.'),
+        AssistantTurn(content: 'Sama-sama.'),
+      ]);
+      await tester.pumpWidget(wrap(llm: llm));
+      await tester.pump();
+      await captureContainer(tester);
+      await startCall(tester);
+
+      // Turn 1: utterance → written into the open chat → reply spoken.
+      stt.emitResult(stt.resultOf('Tolong buatkan aplikasi', true));
+      await flushSpeak(tester);
+      expect(tts.speakCount, 1);
+      expect(
+        captured.read(chatControllerProvider).messages,
+        hasLength(2),
+      );
+
+      // Android ends the recognizer session after EVERY settled
+      // utterance — a continuous call must re-arm its own mic. 3
+      // listens: the initial en_US, the detection steer to id_ID, and
+      // the self-re-arm that keeps the line open.
+      stt.emitStatus(SpeechToText.doneStatus);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(stt.listenCalls, 3);
+      expect(stt.listenLocaleIds.last, 'id_ID');
+
+      // The mic hears the reply still hanging in the air — the call
+      // does NOT start a turn over its own speaker and answer itself.
+      stt.emitResult(stt.resultOf('Baik, saya buatkan.', true));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(llm.calls, hasLength(1));
+      expect(
+        captured.read(chatControllerProvider).messages,
+        hasLength(2),
+      );
+
+      // The user speaks again — a real second turn over the same
+      // open line, written into the same chat, spoken back.
+      stt.emitResult(stt.resultOf('Terima kasih', true));
+      await flushSecondSpeak(tester);
+
+      final List<ChatMessage> messages = captured
+          .read(chatControllerProvider)
+          .messages;
+      expect(messages.map((ChatMessage m) => m.content), <String>[
+        'Tolong buatkan aplikasi',
+        'Baik, saya buatkan.',
+        'Terima kasih',
+        'Sama-sama.',
+      ]);
+      expect(tts.speakCount, 2);
+      expect(tts.log, contains('speak:Sama-sama.'));
+
+      // Nothing ended the call — the line is still open.
+      expect(
+        captured.read(voiceCallControllerProvider).phase,
+        VoiceCallPhase.listening,
+      );
+      expect(find.byKey(const Key('voice-call-panel')), findsOneWidget);
     },
   );
 
@@ -435,6 +527,19 @@ class _FakeSpeechToText implements SpeechToText {
   void emitResult(SpeechRecognitionResult result) =>
       resultListener?.call(result);
 
+  /// Replays a platform status event (listening / notListening /
+  /// done) onto the captured status listener — what the continuous
+  /// call flow uses to simulate Android's per-utterance session ends.
+  void emitStatus(String status) {
+    if (status == SpeechToText.listeningStatus) {
+      _listening = true;
+    } else if (status == SpeechToText.notListeningStatus ||
+        status == SpeechToText.doneStatus) {
+      _listening = false;
+    }
+    statusListener?.call(status);
+  }
+
   SpeechRecognitionResult resultOf(String words, bool finalResult) =>
       SpeechRecognitionResult(<SpeechRecognitionWords>[
         SpeechRecognitionWords(words, null, -1),
@@ -533,6 +638,10 @@ class _FakeSpeechToText implements SpeechToText {
 /// answers getLanguages with a usable set (en-US + id-ID).
 class _FakeTtsEngine extends FlutterTts {
   final List<String> log = <String>[];
+
+  /// How many utterances were spoken so far.
+  int get speakCount =>
+      log.where((String entry) => entry.startsWith('speak:')).length;
 
   @override
   Future<dynamic> awaitSpeakCompletion(bool awaitCompletion) async => 1;

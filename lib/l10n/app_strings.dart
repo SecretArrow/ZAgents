@@ -1025,6 +1025,11 @@ abstract class AppStrings {
   /// call waits for it, and this line is the error when it never frees.
   String get voiceCallBusyTimeout;
 
+  /// v1.60.0 — the continuous-call mic died mid-call (the engine
+  /// refused every re-arm); the call itself stays up — only the
+  /// hang-up ends it.
+  String get voiceCallMicLost;
+
   // -- Chat voice-call entry (v1.58.0) ---------------------------------
   /// Entry tile that starts a voice call from a chat: title + subtitle.
   String get voiceEntryCall;
@@ -3071,6 +3076,9 @@ class AppStringsEn implements AppStrings {
   @override
   String get voiceCallBusyTimeout =>
       'The chat was busy too long — say it again in a moment';
+  @override
+  String get voiceCallMicLost =>
+      'Voice input is unavailable — hang up and call again';
 
   // -- Chat voice-call entry (v1.58.0) ---------------------------------
   @override
@@ -5147,6 +5155,9 @@ class AppStringsId implements AppStrings {
   @override
   String get voiceCallBusyTimeout =>
       'Chat masih lama sibuk — ucapkan lagi nanti';
+  @override
+  String get voiceCallMicLost =>
+      'Masukan suara tidak tersedia — tutup lalu telepon lagi';
 
   // -- Chat voice-call entry (v1.58.0) ---------------------------------
   @override

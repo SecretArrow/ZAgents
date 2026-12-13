@@ -2109,6 +2109,9 @@ class AppStringsEs implements AppStrings {
   @override
   String get voiceCallBusyTimeout =>
       'El chat estuvo ocupado demasiado tiempo — dilo de nuevo en un momento';
+  @override
+  String get voiceCallMicLost =>
+      'La entrada de voz no está disponible — cuelga y vuelve a llamar';
 
   // -- Chat voice-call entry (v1.58.0) ---------------------------------
   @override

@@ -18,7 +18,8 @@ class _FakeSpeechToText implements SpeechToText {
   });
 
   /// Value returned by [initialize] (when [initThrows] is false).
-  final bool initResult;
+  /// Mutable: the re-probe test flips a dead mic into a live one.
+  bool initResult;
 
   /// When true, [initialize] throws instead of returning [initResult].
   final bool initThrows;
@@ -208,6 +209,22 @@ void main() {
 
       expect(await service.isReady(), isFalse);
     });
+
+    test(
+      'v1.60.0: a FAILED probe is not cached — the mic recovers on retry',
+      () async {
+        final _FakeSpeechToText fake = _FakeSpeechToText(initResult: false);
+        final VoiceSttService service = VoiceSttService(engine: fake);
+
+        expect(await service.isReady(), isFalse);
+
+        // The permission was granted (or the engine came back) — the
+        // next call must probe again, not replay the dead verdict.
+        fake.initResult = true;
+        expect(await service.isReady(), isTrue);
+        expect(fake.initializeCalls, 2);
+      },
+    );
   });
 
   group('availableLanguageCodes', () {
@@ -430,5 +447,199 @@ void main() {
       fake.emitStatus(SpeechToText.doneStatus);
       expect(service.isListening, isFalse);
     });
+
+    test('one-shot mode (autoRestart off) never re-arms', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      final VoiceSttService service = VoiceSttService(
+        engine: fake,
+        rearmGap: Duration.zero,
+      );
+      await service.listen(
+        localeCode: 'en',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+      );
+
+      fake.emitStatus(SpeechToText.doneStatus);
+      await _flushRears();
+
+      expect(fake.listenCalls, 1);
+      expect(service.isListening, isFalse);
+    });
   });
+
+  // v1.60.0 — the call mode: Android ends a dictation session after
+  // every settled utterance, silence timeout and error, so the call's
+  // mic must re-arm ITSELF until the hang-up — a continuous two-way
+  // line, never a one-shot dictation. All re-arms run with a zero gap
+  // and are drained by the 20ms flush below.
+  group('auto-restart (continuous call mode)', () {
+    test(
+      'done re-arms the mic — a second utterance still streams finals',
+      () async {
+        final _FakeSpeechToText fake = _FakeSpeechToText();
+        final VoiceSttService service = VoiceSttService(
+          engine: fake,
+          rearmGap: Duration.zero,
+        );
+        final List<String> finals = <String>[];
+        await service.listen(
+          localeCode: 'en',
+          onPartial: (String text) {},
+          onFinal: finals.add,
+          autoRestart: true,
+        );
+
+        fake.emitResult(fake.resultOf('halo', true));
+        fake.emitStatus(SpeechToText.doneStatus);
+        await _flushRears();
+
+        // Re-armed in the SAME locale; the new session delivers finals.
+        expect(fake.listenCalls, 2);
+        expect(fake.listenLocaleIds, <String?>['en_US', 'en_US']);
+        expect(service.isListening, isTrue);
+
+        fake.emitResult(fake.resultOf('yang kedua', true));
+        expect(finals, <String>['halo', 'yang kedua']);
+
+        // The hang-up ends the line — and a LATE done from the killed
+        // session never brings the mic back.
+        await service.stop();
+        expect(service.isListening, isFalse);
+        fake.emitStatus(SpeechToText.doneStatus);
+        await _flushRears();
+        expect(fake.listenCalls, 2);
+      },
+    );
+
+    test('an idle silence error (no_match) re-arms too', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      final VoiceSttService service = VoiceSttService(
+        engine: fake,
+        rearmGap: Duration.zero,
+      );
+      final List<String> errors = <String>[];
+      await service.listen(
+        localeCode: 'en',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+        onError: errors.add,
+        autoRestart: true,
+      );
+
+      fake.emitError(SpeechRecognitionError('error_no_match', true));
+      await _flushRears();
+
+      // Silence is an open line's heartbeat: the error surfaced AND the
+      // mic came back.
+      expect(errors, <String>['error_no_match']);
+      expect(fake.listenCalls, 2);
+      expect(service.isListening, isTrue);
+    });
+
+    test('five refused re-arms disarm the loop and say so once', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      fake.throwingListen = true;
+      final VoiceSttService service = VoiceSttService(
+        engine: fake,
+        rearmGap: Duration.zero,
+      );
+      final List<String> errors = <String>[];
+      await service.listen(
+        localeCode: 'en',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+        onError: errors.add,
+        autoRestart: true,
+      );
+      await _flushRears();
+
+      // The initial refusal plus four retries, then the budget's
+      // verdict — the ONLY error the loop ever reports for itself.
+      expect(fake.listenCalls, 5);
+      expect(errors, <String>['error_listening_failed']);
+      expect(service.isListening, isFalse);
+
+      // Disarmed: even a platform comeback goes unnoticed.
+      fake.throwingListen = false;
+      fake.emitStatus(SpeechToText.doneStatus);
+      await _flushRears();
+      expect(fake.listenCalls, 5);
+    });
+
+    test(
+      'a listening status observed after scheduling aborts the pending '
+      're-arm (one mic, one session)',
+      () async {
+        final _FakeSpeechToText fake = _FakeSpeechToText();
+        int clockMicros = 1000;
+        final VoiceSttService service = VoiceSttService(
+          engine: fake,
+          rearmGap: Duration.zero,
+          nowMicros: () => clockMicros,
+        );
+        await service.listen(
+          localeCode: 'en',
+          onPartial: (String text) {},
+          onFinal: (String text) {},
+          autoRestart: true,
+        );
+
+        fake.emitStatus(SpeechToText.listeningStatus); // session born
+        clockMicros = 2000;
+        fake.emitStatus(SpeechToText.doneStatus); // schedules at 2000
+        clockMicros = 3000;
+        fake.emitStatus(
+          SpeechToText.listeningStatus,
+        ); // a session came up at 3000
+        await _flushRears();
+
+        // The re-arm aborted: the mic was already alive again.
+        expect(fake.listenCalls, 1);
+      },
+    );
+
+    test(
+      'a language switch mid-call keeps the loop in the NEW locale',
+      () async {
+        final _FakeSpeechToText fake = _FakeSpeechToText();
+        final VoiceSttService service = VoiceSttService(
+          engine: fake,
+          rearmGap: Duration.zero,
+        );
+        await service.listen(
+          localeCode: 'en',
+          onPartial: (String text) {},
+          onFinal: (String text) {},
+          autoRestart: true,
+        );
+
+        fake.emitStatus(SpeechToText.doneStatus); // mic down, re-arm pending
+        await service.listen(
+          localeCode: 'id',
+          onPartial: (String text) {},
+          onFinal: (String text) {},
+          autoRestart: true,
+        );
+        await _flushRears();
+
+        // The switch cancelled the pending re-arm and started the new
+        // locale itself; the loop continues from THERE, in Indonesian.
+        expect(fake.listenLocaleIds, <String?>['en_US', 'id_ID']);
+
+        fake.emitStatus(SpeechToText.doneStatus);
+        await _flushRears();
+
+        expect(fake.listenLocaleIds, <String?>['en_US', 'id_ID', 'id_ID']);
+        expect(service.isListening, isTrue);
+      },
+    );
+  });
+}
+
+/// Real-time drain for the service's zero-gap re-arm timers: every
+/// re-arm in a chain is due before this 20ms future resolves, so one
+/// await flushes the whole chain deterministically.
+Future<void> _flushRears() {
+  return Future<void>.delayed(const Duration(milliseconds: 20));
 }
