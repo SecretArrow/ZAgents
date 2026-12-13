@@ -301,6 +301,19 @@ void main() {
       llm.releaseFirst();
       await flushSpeak(tester);
 
+      // Diagnostic first: WHERE the voice turn sits (parked in the
+      // busy wait? mid-run? errored?) before the transcript assertions.
+      final VoiceCallState callNow = captured.read(
+        voiceCallControllerProvider,
+      );
+      expect(
+        llm.calls,
+        hasLength(2),
+        reason:
+            'voice phase=${callNow.phase} error=${callNow.error} '
+            'transcript=${callNow.lastTranscript} tts=${tts.log}',
+      );
+
       // Both turns ran, in order: the typed one first, the spoken one
       // after it — and both exchanges are written in the open chat.
       final List<ChatMessage> messages = captured
@@ -312,7 +325,6 @@ void main() {
         'tolong buatkan aplikasi',
         'Jawaban kedua.',
       ]);
-      expect(llm.calls, hasLength(2));
 
       // Only the VOICE turn's reply is spoken — the typed exchange
       // stays text-only exactly like before the call existed.
