@@ -155,13 +155,36 @@ class VoiceCallState {
 class VoiceCallController extends Notifier<VoiceCallState> {
   final VoiceLanguageConsensus _consensus = VoiceLanguageConsensus();
 
+  /// v1.59.3 — waiter registry fed by the chat state stream (see
+  /// [build]): busy-wait and turn-outcome waiters register a release
+  /// probe here; the single chat listener runs every probe per state
+  /// change. Closures complete the waiters they own and remove
+  /// themselves afterwards.
+  final List<void Function(ChatState)> _chatProbes =
+      <void Function(ChatState)>[];
+
   bool _started = false;
   bool _ended = false;
   bool _turnInFlight = false;
   String? _pendingFinal;
 
   @override
-  VoiceCallState build() => const VoiceCallState(phase: VoiceCallPhase.ended);
+  VoiceCallState build() {
+    // The chat state stream drives the turn machinery's waits — the
+    // one listener every waiter rides (a Notifier ref in riverpod 2.x
+    // has no listenManual; build-time listen is the sanctioned spot,
+    // re-established on rebuild). Callbacks only ever COMPLETE
+    // waiters, never write state.
+    ref.listen<ChatState>(
+      chatControllerProvider,
+      (ChatState? previous, ChatState next) {
+        for (final void Function(ChatState) probe in List.of(_chatProbes)) {
+          probe(next);
+        }
+      },
+    );
+    return const VoiceCallState(phase: VoiceCallPhase.ended);
+  }
 
   /// Ready checks plus the first listen. A dead mic ends the call with
   /// the permission-denied note; a dead TTS only marks [ttsSupported]
@@ -480,29 +503,27 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   }
 
   /// True once the displayed chat is free to accept a new send (no run
-  /// in flight, no history load). EVENT-DRIVEN: a state-listener is
-  /// released the moment the busy chat frees up — no polling loop, no
-  /// timer churn while waiting — with a 3-minute fallback cap that
-  /// surfaces as the busy-timeout line.
+  /// in flight, no history load). EVENT-DRIVEN: the chat state stream
+  /// releases the waiter the moment the busy chat frees up — no polling
+  /// loop, no timer churn while waiting — with a 3-minute fallback cap
+  /// that surfaces as the busy-timeout line.
   Future<bool> _awaitChatIdle() async {
     bool busy(ChatState chat) => chat.isRunning || chat.isLoading;
     if (!busy(ref.read(chatControllerProvider))) return true;
     final Completer<void> free = Completer<void>();
+    void probe(ChatState chat) {
+      if (!busy(chat) && !free.isCompleted) free.complete();
+    }
+    _chatProbes.add(probe);
     final Timer cap = Timer(const Duration(minutes: 3), () {
-      if (!free.isCompleted) free.complete();
+      probe(ref.read(chatControllerProvider));
     });
-    final ProviderSubscription<ChatState> sub = ref.listenManual<ChatState>(
-      chatControllerProvider,
-      (ChatState? previous, ChatState next) {
-        if (!busy(next) && !free.isCompleted) free.complete();
-      },
-    );
     try {
       await free.future;
       return !busy(ref.read(chatControllerProvider));
     } finally {
+      _chatProbes.remove(probe);
       cap.cancel();
-      sub.close();
     }
   }
 
@@ -534,14 +555,16 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     }
 
     final Completer<void> done = Completer<void>();
-    void check() {
+    void probe(ChatState chat) {
       if (done.isCompleted) return;
-      if (state.phase == VoiceCallPhase.ended ||
-          turnDone(ref.read(chatControllerProvider))) {
+      if (turnDone(chat) || state.phase == VoiceCallPhase.ended) {
         done.complete();
       }
     }
 
+    // The send may have synchronously landed its user message already.
+    probe(ref.read(chatControllerProvider));
+    if (done.isCompleted) return;
     // Cap callback: never cuts into an in-flight run; an idle chat that
     // reached the cap means the send never took off (or the run never
     // settled) — the caller reads the state as-is.
@@ -551,21 +574,15 @@ class VoiceCallController extends Notifier<VoiceCallState> {
       if (!done.isCompleted) done.complete();
     }
 
-    // The send may have synchronously landed its user message already.
-    check();
-    if (done.isCompleted) return;
+    _chatProbes.add(probe);
     final Timer shortCap = Timer(const Duration(seconds: 15), capCheck);
     final Timer longCap = Timer(const Duration(minutes: 5), capCheck);
-    final ProviderSubscription<ChatState> sub = ref.listenManual<ChatState>(
-      chatControllerProvider,
-      (ChatState? previous, ChatState next) => check(),
-    );
     try {
       await done.future;
     } finally {
+      _chatProbes.remove(probe);
       shortCap.cancel();
       longCap.cancel();
-      sub.close();
     }
   }
 
