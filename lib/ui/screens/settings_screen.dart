@@ -15,6 +15,7 @@ import '../../models/user_agent.dart';
 import '../theme.dart';
 import '../widgets/app_message.dart';
 import 'about_screen.dart';
+import 'avatar_settings_screen.dart';
 import 'context_screen.dart';
 import 'cron_jobs_screen.dart';
 import 'files_screen.dart';
@@ -1194,6 +1195,62 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+
+            // -- Avatar companion (v1.61.0) -----------------------------
+            // The floating chat bubble: master show/hide switch + the
+            // per-activity media manager (photo/GIF/video per action,
+            // from camera or local files, drag position remembered).
+            // Sits at the list's END: every tile the widget/e2e
+            // suites tap directly keeps its exact screen slot —
+            // no fold regressions.
+            _sectionTitle(strings.avatarSectionTitle),
+            _card(
+              child: Column(
+                children: <Widget>[
+                  Consumer(
+                    builder: (BuildContext context, WidgetRef ref, _) {
+                      final bool enabled = ref.watch(
+                        avatarProvider.select((s) => s.enabled),
+                      );
+                      return SwitchListTile(
+                        key: const Key('avatar-visibility-toggle'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(strings.avatarShowTitle),
+                        subtitle: Text(
+                          strings.avatarShowSubtitle,
+                          style: TextStyle(fontSize: 12, color: palette.muted),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        value: enabled,
+                        onChanged: (bool value) =>
+                            ref.read(avatarProvider.notifier).setEnabled(value),
+                      );
+                    },
+                  ),
+                  ListTile(
+                    key: const Key('avatar-media-tile'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.face_6_rounded),
+                    title: Text(strings.avatarTileTitle),
+                    subtitle: Text(
+                      strings.avatarTileSubtitle,
+                      style: TextStyle(fontSize: 12, color: palette.muted),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AvatarSettingsScreen(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
             const SizedBox(height: 24),
           ],
         ),

@@ -2121,4 +2121,82 @@ class AppStringsEs implements AppStrings {
       'Habla con el agente y escucha sus respuestas en voz alta';
   @override
   String get voiceEntryEndCall => 'Terminar llamada de voz';
+
+  // -- Floating avatar companion (v1.61.0) -----------------------------
+  @override
+  String get avatarSectionTitle => 'Avatar';
+  @override
+  String get avatarTileTitle => 'Medios del avatar';
+  @override
+  String get avatarTileSubtitle =>
+      'Foto, GIF o vídeo por actividad — cámara o archivos locales';
+  @override
+  String get avatarSettingsTitle => 'Avatar';
+  @override
+  String get avatarShowTitle => 'Mostrar avatar';
+  @override
+  String get avatarShowSubtitle =>
+      'Flota sobre el chat — mantén pulsado y arrástralo donde quieras; se recuerda su posición';
+  @override
+  String get avatarResetPosition => 'Restablecer posición';
+  @override
+  String get avatarPositionReset =>
+      'El avatar volvió a su lugar predeterminado';
+  @override
+  String get avatarActionIdle => 'Relajándose';
+  @override
+  String get avatarActionWorking => 'Trabajando';
+  @override
+  String get avatarActionThinking => 'Pensando';
+  @override
+  String get avatarActionChatting => 'Conversando';
+  @override
+  String get avatarWhenIdle => 'Cuando no hay actividad';
+  @override
+  String get avatarWhenWorking => 'Mientras el agente ejecuta una tarea';
+  @override
+  String get avatarWhenThinking =>
+      'Mientras una llamada de voz espera la respuesta';
+  @override
+  String get avatarWhenChatting => 'Durante una llamada de voz';
+  @override
+  String get avatarStatusIdle => 'está tranquilo';
+  @override
+  String get avatarStatusWorking => 'está trabajando';
+  @override
+  String get avatarStatusThinking => 'está pensando';
+  @override
+  String get avatarStatusChatting => 'está conversando';
+  @override
+  String get avatarKindPhoto => 'Foto';
+  @override
+  String get avatarKindAnimation => 'Animación (GIF)';
+  @override
+  String get avatarKindVideo => 'Vídeo';
+  @override
+  String get avatarMediaDefault => 'Icono predeterminado';
+  @override
+  String avatarCaptureFor(String action) => 'Medios para $action';
+  @override
+  String get avatarChoiceCameraPhoto => 'Tomar foto (cámara)';
+  @override
+  String get avatarChoiceCameraVideo => 'Grabar vídeo (cámara)';
+  @override
+  String get avatarChoiceGalleryImage => 'Foto o GIF (archivo local)';
+  @override
+  String get avatarChoiceGalleryVideo => 'Vídeo (archivo local)';
+  @override
+  String get avatarChoiceClear => 'Quitar medios';
+  @override
+  String get avatarMenuChangeMedia => 'Cambiar medios';
+  @override
+  String get avatarMenuSettings => 'Ajustes del avatar';
+  @override
+  String get avatarMenuHide => 'Ocultar avatar';
+  @override
+  String get avatarSaved => 'Medios del avatar actualizados';
+  @override
+  String get avatarCleared => 'Medios del avatar eliminados';
+  @override
+  String get avatarCaptureFailed => 'No se pudieron guardar los medios';
 }

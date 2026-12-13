@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'models/models.dart';
+import 'models/avatar.dart';
 import 'models/cron_job.dart';
 import 'models/local_model.dart';
 import 'services/agent_composer.dart';
@@ -16,6 +17,8 @@ import 'services/agent_controller.dart';
 import 'services/agent_polisher.dart';
 import 'services/agentrouter_client.dart';
 import 'services/app_lock_service.dart';
+import 'services/avatar_media_service.dart';
+import 'services/avatar_repository.dart';
 import 'services/attachment_service.dart';
 import 'services/background_service.dart';
 import 'services/backup_service.dart';
@@ -88,6 +91,14 @@ final cronRepositoryProvider = Provider<CronRepository>((ref) {
   );
 });
 
+/// v1.61.0 — floating avatar store; must be overridden in main() with
+/// the real SharedPreferences-backed repository.
+final avatarRepositoryProvider = Provider<AvatarRepository>((ref) {
+  throw UnimplementedError(
+    'avatarRepositoryProvider must be overridden in main()',
+  );
+});
+
 final settingsProvider = NotifierProvider<SettingsController, AppSettings>(
   SettingsController.new,
 );
@@ -96,6 +107,20 @@ final settingsProvider = NotifierProvider<SettingsController, AppSettings>(
 final cronJobsProvider = NotifierProvider<CronJobsController, CronState>(
   CronJobsController.new,
 );
+
+/// v1.61.0 — live floating-avatar state (master switch, remembered
+/// drag position, per-action media table).
+final avatarProvider = NotifierProvider<AvatarController, AvatarSettings>(
+  AvatarController.new,
+);
+
+/// v1.61.0 — camera/gallery pickers + the app-private media store for
+/// the floating avatar. The pickers are injectable seams exactly like
+/// the attachment service's — tests script them, production rides
+/// image_picker through the app documents directory.
+final avatarMediaServiceProvider = Provider<AvatarMediaService>((ref) {
+  return AvatarMediaService(resolveBaseDir: ref.watch(documentsDirProvider));
+});
 
 /// Telegram Bot API sender (cron action + agent relay).
 final telegramSenderProvider = Provider<TelegramSender>(

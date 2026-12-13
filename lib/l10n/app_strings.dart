@@ -1037,6 +1037,63 @@ abstract class AppStrings {
 
   /// v1.59.0 — the entry tooltip while a call is active (ends it).
   String get voiceEntryEndCall;
+
+  // -- Floating avatar companion (v1.61.0) ----------------------------
+  /// Settings section title, tile and the manager screen's app bar.
+  String get avatarSectionTitle;
+  String get avatarTileTitle;
+  String get avatarTileSubtitle;
+  String get avatarSettingsTitle;
+
+  /// Master show/hide switch.
+  String get avatarShowTitle;
+  String get avatarShowSubtitle;
+
+  /// Reset-position tile + its feedback message.
+  String get avatarResetPosition;
+  String get avatarPositionReset;
+
+  /// The activity tiles (label + when-it-shows subtitle).
+  String get avatarActionIdle;
+  String get avatarActionWorking;
+  String get avatarActionThinking;
+  String get avatarActionChatting;
+  String get avatarWhenIdle;
+  String get avatarWhenWorking;
+  String get avatarWhenThinking;
+  String get avatarWhenChatting;
+
+  /// Bubble status pill under the circle ("Ririn is working" style).
+  String get avatarStatusIdle;
+  String get avatarStatusWorking;
+  String get avatarStatusThinking;
+  String get avatarStatusChatting;
+
+  /// Media kind labels + the no-media-yet fallback.
+  String get avatarKindPhoto;
+  String get avatarKindAnimation;
+  String get avatarKindVideo;
+  String get avatarMediaDefault;
+
+  /// Capture sheet title (parameter: the activity's display name).
+  String avatarCaptureFor(String action);
+
+  /// Capture sheet choices.
+  String get avatarChoiceCameraPhoto;
+  String get avatarChoiceCameraVideo;
+  String get avatarChoiceGalleryImage;
+  String get avatarChoiceGalleryVideo;
+  String get avatarChoiceClear;
+
+  /// Bubble tap menu actions.
+  String get avatarMenuChangeMedia;
+  String get avatarMenuSettings;
+  String get avatarMenuHide;
+
+  /// Capture/import feedback.
+  String get avatarSaved;
+  String get avatarCleared;
+  String get avatarCaptureFailed;
 }
 
 /// English strings (default).
@@ -3088,6 +3145,82 @@ class AppStringsEn implements AppStrings {
       'Talk to the agent and hear its answers spoken aloud';
   @override
   String get voiceEntryEndCall => 'End voice call';
+
+  // -- Floating avatar companion (v1.61.0) -----------------------------
+  @override
+  String get avatarSectionTitle => 'Avatar';
+  @override
+  String get avatarTileTitle => 'Avatar media';
+  @override
+  String get avatarTileSubtitle =>
+      'Photo, GIF or video per activity — camera or local files';
+  @override
+  String get avatarSettingsTitle => 'Avatar';
+  @override
+  String get avatarShowTitle => 'Show avatar';
+  @override
+  String get avatarShowSubtitle =>
+      'Floats over the chat — press, hold and drag it anywhere; the spot is remembered';
+  @override
+  String get avatarResetPosition => 'Reset position';
+  @override
+  String get avatarPositionReset => 'Avatar moved back to its default spot';
+  @override
+  String get avatarActionIdle => 'Relaxing';
+  @override
+  String get avatarActionWorking => 'Working';
+  @override
+  String get avatarActionThinking => 'Thinking';
+  @override
+  String get avatarActionChatting => 'Chatting';
+  @override
+  String get avatarWhenIdle => 'When nothing is going on';
+  @override
+  String get avatarWhenWorking => 'While the agent runs a task';
+  @override
+  String get avatarWhenThinking => 'While a voice call waits for the answer';
+  @override
+  String get avatarWhenChatting => 'During a voice call';
+  @override
+  String get avatarStatusIdle => 'is chilling';
+  @override
+  String get avatarStatusWorking => 'is working';
+  @override
+  String get avatarStatusThinking => 'is thinking';
+  @override
+  String get avatarStatusChatting => 'is chatting';
+  @override
+  String get avatarKindPhoto => 'Photo';
+  @override
+  String get avatarKindAnimation => 'Animation (GIF)';
+  @override
+  String get avatarKindVideo => 'Video';
+  @override
+  String get avatarMediaDefault => 'Default icon';
+  @override
+  String avatarCaptureFor(String action) => 'Media for $action';
+  @override
+  String get avatarChoiceCameraPhoto => 'Take photo (camera)';
+  @override
+  String get avatarChoiceCameraVideo => 'Record video (camera)';
+  @override
+  String get avatarChoiceGalleryImage => 'Photo or GIF (local file)';
+  @override
+  String get avatarChoiceGalleryVideo => 'Video (local file)';
+  @override
+  String get avatarChoiceClear => 'Remove media';
+  @override
+  String get avatarMenuChangeMedia => 'Change media';
+  @override
+  String get avatarMenuSettings => 'Avatar settings';
+  @override
+  String get avatarMenuHide => 'Hide avatar';
+  @override
+  String get avatarSaved => 'Avatar media updated';
+  @override
+  String get avatarCleared => 'Avatar media removed';
+  @override
+  String get avatarCaptureFailed => 'Could not save the media';
 }
 
 /// Bahasa Indonesia strings.
@@ -5167,4 +5300,80 @@ class AppStringsId implements AppStrings {
       'Bicara dengan agen dan dengarkan jawabannya dibacakan';
   @override
   String get voiceEntryEndCall => 'Akhiri panggilan suara';
+
+  // -- Floating avatar companion (v1.61.0) -----------------------------
+  @override
+  String get avatarSectionTitle => 'Avatar';
+  @override
+  String get avatarTileTitle => 'Media avatar';
+  @override
+  String get avatarTileSubtitle =>
+      'Foto, GIF, atau video per aktivitas — kamera atau file lokal';
+  @override
+  String get avatarSettingsTitle => 'Avatar';
+  @override
+  String get avatarShowTitle => 'Tampilkan avatar';
+  @override
+  String get avatarShowSubtitle =>
+      'Melayang di atas chat — tekan, tahan lalu geser ke mana saja; posisinya diingat';
+  @override
+  String get avatarResetPosition => 'Reset posisi';
+  @override
+  String get avatarPositionReset => 'Avatar kembali ke posisi bawaan';
+  @override
+  String get avatarActionIdle => 'Santai';
+  @override
+  String get avatarActionWorking => 'Bekerja';
+  @override
+  String get avatarActionThinking => 'Berpikir';
+  @override
+  String get avatarActionChatting => 'Ngobrol';
+  @override
+  String get avatarWhenIdle => 'Saat tidak ada aktivitas';
+  @override
+  String get avatarWhenWorking => 'Saat agen menjalankan tugas';
+  @override
+  String get avatarWhenThinking => 'Saat panggilan suara menunggu jawaban';
+  @override
+  String get avatarWhenChatting => 'Saat panggilan suara berlangsung';
+  @override
+  String get avatarStatusIdle => 'sedang santai';
+  @override
+  String get avatarStatusWorking => 'sedang bekerja';
+  @override
+  String get avatarStatusThinking => 'sedang berpikir';
+  @override
+  String get avatarStatusChatting => 'sedang ngobrol';
+  @override
+  String get avatarKindPhoto => 'Foto';
+  @override
+  String get avatarKindAnimation => 'Animasi (GIF)';
+  @override
+  String get avatarKindVideo => 'Video';
+  @override
+  String get avatarMediaDefault => 'Ikon bawaan';
+  @override
+  String avatarCaptureFor(String action) => 'Media untuk $action';
+  @override
+  String get avatarChoiceCameraPhoto => 'Ambil foto (kamera)';
+  @override
+  String get avatarChoiceCameraVideo => 'Rekam video (kamera)';
+  @override
+  String get avatarChoiceGalleryImage => 'Foto atau GIF (file lokal)';
+  @override
+  String get avatarChoiceGalleryVideo => 'Video (file lokal)';
+  @override
+  String get avatarChoiceClear => 'Hapus media';
+  @override
+  String get avatarMenuChangeMedia => 'Ubah media';
+  @override
+  String get avatarMenuSettings => 'Pengaturan avatar';
+  @override
+  String get avatarMenuHide => 'Sembunyikan avatar';
+  @override
+  String get avatarSaved => 'Media avatar diperbarui';
+  @override
+  String get avatarCleared => 'Media avatar dihapus';
+  @override
+  String get avatarCaptureFailed => 'Gagal menyimpan media';
 }

@@ -24,6 +24,7 @@ import '../widgets/model_picker.dart';
 import '../widgets/module_repair_card.dart';
 import '../widgets/module_setup_sheet.dart';
 import '../widgets/app_message.dart';
+import '../widgets/avatar_companion.dart';
 import '../widgets/voice_call_panel.dart';
 import '../../services/update_checker.dart' show UpdateCheckResult;
 import 'providers_screen.dart';
@@ -155,120 +156,131 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       },
     );
 
-    return PopScope<bool>(
-      // The shell is the root route: Android back must confirm before the
-      // app leaves (v1.28.0) so a running agent task is never lost to a
-      // stray back press. Open drawers and pushed screens pop normally —
-      // they handle back BEFORE this scope is reached.
-      canPop: false,
-      onPopInvokedWithResult: (bool didPop, bool? result) async {
-        if (didPop) return;
-        final AppStrings strings = stringsOf(context);
-        final bool? exit = await showDialog<bool>(
-          context: context,
-          builder: (BuildContext dialogContext) => AlertDialog(
-            key: const Key('exit-confirm-dialog'),
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            title: Text(strings.exitAppTitle),
-            content: Text(strings.exitAppBody),
-            actions: <Widget>[
-              TextButton(
-                key: const Key('exit-confirm-no'),
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: Text(strings.cancel),
+    // v1.61.0 — the floating avatar companion rides ABOVE the whole
+    // shell (app bar + chat + composer) as this Stack's last child;
+    // when hidden it is a zero-size no-op. Routes pushed on top of the
+    // shell (Settings, Providers, …) cover it naturally.
+    return Stack(
+      children: <Widget>[
+        PopScope<bool>(
+          // The shell is the root route: Android back must confirm before the
+          // app leaves (v1.28.0) so a running agent task is never lost to a
+          // stray back press. Open drawers and pushed screens pop normally —
+          // they handle back BEFORE this scope is reached.
+          canPop: false,
+          onPopInvokedWithResult: (bool didPop, bool? result) async {
+            if (didPop) return;
+            final AppStrings strings = stringsOf(context);
+            final bool? exit = await showDialog<bool>(
+              context: context,
+              builder: (BuildContext dialogContext) => AlertDialog(
+                key: const Key('exit-confirm-dialog'),
+                backgroundColor: Theme.of(context).colorScheme.surface,
+                title: Text(strings.exitAppTitle),
+                content: Text(strings.exitAppBody),
+                actions: <Widget>[
+                  TextButton(
+                    key: const Key('exit-confirm-no'),
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: Text(strings.cancel),
+                  ),
+                  FilledButton(
+                    key: const Key('exit-confirm-yes'),
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: Text(strings.exitAppConfirm),
+                  ),
+                ],
               ),
-              FilledButton(
-                key: const Key('exit-confirm-yes'),
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: Text(strings.exitAppConfirm),
-              ),
-            ],
-          ),
-        );
-        if (exit == true) {
-          // Best-effort: platform channels are unavailable in some test
-          // environments; the intent (leave the app) is what matters.
-          try {
-            await SystemNavigator.pop();
-          } catch (_) {}
-        }
-      },
-      child: Scaffold(
-        drawer: const ChatDrawer(),
-        appBar: AppBar(
-          leading: Builder(
-            // A Builder context BELOW the Scaffold is required for
-            // Scaffold.of(); the widget's own context would throw.
-            builder: (BuildContext menuContext) => IconButton(
-              icon: const Icon(Icons.menu_rounded),
-              tooltip: strings.menu,
-              onPressed: () => Scaffold.of(menuContext).openDrawer(),
-            ),
-          ),
-          titleSpacing: 0,
-          title: Row(
-            children: <Widget>[
-              if (showBrand) ...<Widget>[
-                const BrandMark(size: 28),
-                const SizedBox(width: 10),
-              ],
-              // Flexible so a long model name shrinks (ellipsis) instead of
-              // overflowing the app bar into the action icons.
-              const Flexible(child: ModelChip()),
-            ],
-          ),
-          actions: <Widget>[
-            const AgentModeToggle(),
-            if (showLanguageMenu) const _LanguageMenu(),
-            // v1.59.0 — the chat-anchored voice call entry: one tap
-            // STARTS the call as an inline panel on THIS page (the open
-            // chat stays on screen; every utterance is written into it),
-            // a second tap ends it. Never a route push — the call is a
-            // mode of the chat page, not another activity.
-            // Hidden below 360dp: the app bar's action row is exactly full
-            // at that width and the call surface is pointless on a tiny
-            // layout anyway (layout_safety_test pins this).
-            if (MediaQuery.widthOf(context) >= 360)
-              IconButton(
-                key: const Key('voice-call-entry'),
-                icon: Icon(
-                  voiceCallActive
-                      ? Icons.call_end_rounded
-                      : Icons.phone_in_talk_outlined,
-                  color: voiceCallActive ? kAccentColor : null,
+            );
+            if (exit == true) {
+              // Best-effort: platform channels are unavailable in some test
+              // environments; the intent (leave the app) is what matters.
+              try {
+                await SystemNavigator.pop();
+              } catch (_) {}
+            }
+          },
+          child: Scaffold(
+            drawer: const ChatDrawer(),
+            appBar: AppBar(
+              leading: Builder(
+                // A Builder context BELOW the Scaffold is required for
+                // Scaffold.of(); the widget's own context would throw.
+                builder: (BuildContext menuContext) => IconButton(
+                  icon: const Icon(Icons.menu_rounded),
+                  tooltip: strings.menu,
+                  onPressed: () => Scaffold.of(menuContext).openDrawer(),
                 ),
-                tooltip: voiceCallActive
-                    ? strings.voiceEntryEndCall
-                    : strings.voiceEntryCall,
-                onPressed: _toggleVoiceCall,
               ),
-            IconButton(
-              icon: const Icon(Icons.settings_outlined),
-              tooltip: strings.settings,
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+              titleSpacing: 0,
+              title: Row(
+                children: <Widget>[
+                  if (showBrand) ...<Widget>[
+                    const BrandMark(size: 28),
+                    const SizedBox(width: 10),
+                  ],
+                  // Flexible so a long model name shrinks (ellipsis) instead of
+                  // overflowing the app bar into the action icons.
+                  const Flexible(child: ModelChip()),
+                ],
+              ),
+              actions: <Widget>[
+                const AgentModeToggle(),
+                if (showLanguageMenu) const _LanguageMenu(),
+                // v1.59.0 — the chat-anchored voice call entry: one tap
+                // STARTS the call as an inline panel on THIS page (the open
+                // chat stays on screen; every utterance is written into it),
+                // a second tap ends it. Never a route push — the call is a
+                // mode of the chat page, not another activity.
+                // Hidden below 360dp: the app bar's action row is exactly full
+                // at that width and the call surface is pointless on a tiny
+                // layout anyway (layout_safety_test pins this).
+                if (MediaQuery.widthOf(context) >= 360)
+                  IconButton(
+                    key: const Key('voice-call-entry'),
+                    icon: Icon(
+                      voiceCallActive
+                          ? Icons.call_end_rounded
+                          : Icons.phone_in_talk_outlined,
+                      color: voiceCallActive ? kAccentColor : null,
+                    ),
+                    tooltip: voiceCallActive
+                        ? strings.voiceEntryEndCall
+                        : strings.voiceEntryCall,
+                    onPressed: _toggleVoiceCall,
+                  ),
+                IconButton(
+                  icon: const Icon(Icons.settings_outlined),
+                  tooltip: strings.settings,
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SettingsScreen(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+            body: SafeArea(
+              child: Column(
+                children: <Widget>[
+                  const _UpdateBanner(),
+                  const Expanded(child: ChatBody()),
+                  const ModuleRepairCard(),
+                  const _ConfirmationCard(),
+                  const _ModuleSetupBanner(),
+                  // v1.59.0 — the chat-anchored voice call panel: renders
+                  // only while a call is live; the spoken exchange lands in
+                  // the chat above it.
+                  const VoiceCallPanel(),
+                  const Composer(),
+                ],
               ),
             ),
-            const SizedBox(width: 4),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            children: <Widget>[
-              const _UpdateBanner(),
-              const Expanded(child: ChatBody()),
-              const ModuleRepairCard(),
-              const _ConfirmationCard(),
-              const _ModuleSetupBanner(),
-              // v1.59.0 — the chat-anchored voice call panel: renders
-              // only while a call is live; the spoken exchange lands in
-              // the chat above it.
-              const VoiceCallPanel(),
-              const Composer(),
-            ],
           ),
         ),
-      ),
+        const AvatarCompanion(),
+      ],
     );
   }
 }

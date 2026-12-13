@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'di.dart';
 import 'l10n/app_strings.dart';
 import 'models/models.dart';
+import 'services/avatar_repository.dart';
 import 'services/context_repository.dart';
 import 'services/cron_repository.dart';
 import 'services/local_ai/local_model_store.dart';
@@ -37,6 +38,9 @@ Future<void> main() async {
       await PrefsContextRepository.create();
   // v1.49.9 — cron store (scheduled Telegram/notification/agent jobs).
   final PrefsCronRepository cronRepo = await PrefsCronRepository.create();
+  // v1.61.0 — floating avatar store (show/hide switch, remembered drag
+  // position, per-activity media paths).
+  final PrefsAvatarRepository avatarRepo = await PrefsAvatarRepository.create();
   // v1.51.0 — Local AI store (installed models + llama-server config).
   final PrefsLocalModelRepository localModelRepo =
       await PrefsLocalModelRepository.create();
@@ -52,6 +56,7 @@ Future<void> main() async {
     contextRepositoryProvider.overrideWithValue(contextRepo),
     promptRepositoryProvider.overrideWithValue(promptRepo),
     cronRepositoryProvider.overrideWithValue(cronRepo),
+    avatarRepositoryProvider.overrideWithValue(avatarRepo),
     localModelRepositoryProvider.overrideWithValue(localModelRepo),
     appLockPrefsProvider.overrideWithValue(appLockPrefs),
     ipMemoPrefsProvider.overrideWithValue(ipMemoPrefs),

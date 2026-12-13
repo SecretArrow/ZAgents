@@ -5,8 +5,11 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zagents/di.dart';
+import 'package:zagents/models/avatar.dart';
 import 'package:zagents/models/models.dart';
 import 'package:zagents/services/app_lock_service.dart';
+import 'package:zagents/services/avatar_media_service.dart';
+import 'package:zagents/services/avatar_repository.dart';
 import 'package:zagents/services/background_service.dart';
 import 'package:zagents/services/backup_service.dart';
 import 'package:zagents/services/browser_automation.dart';
@@ -682,6 +685,24 @@ List<Override> testOverrides({
   // the test zone. Every test gets a deterministic scripted double by
   // default.
   jsRuntimeProvider.overrideWithValue(js ?? ScriptedJsRuntime()),
+  // v1.61.0 — the floating avatar companion: hidden by default in the
+  // shared harness (the bubble's overlay must not intercept gestures in
+  // the 100+ existing HomeShell suites; the avatar's own suites override
+  // the repo explicitly with visible states), and the capture pickers are
+  // pick-nothing doubles so no test can ever reach image_picker's
+  // platform channel — the same isolation the TTS/browser seams use.
+  avatarRepositoryProvider.overrideWithValue(
+    MemoryAvatarRepository(const AvatarSettings(enabled: false)),
+  ),
+  avatarMediaServiceProvider.overrideWithValue(
+    AvatarMediaService(
+      resolveBaseDir: () async => dir,
+      pickCameraPhoto: () async => null,
+      pickCameraVideo: () async => null,
+      pickGalleryImage: () async => null,
+      pickGalleryVideo: () async => null,
+    ),
+  ),
   // Isolate-offloaded JSON/crypto (v1.28.0 ANR hardening) hangs inside a
   // FakeAsync widget-test zone (real isolate replies never arrive), and
   // the tiny test payloads need no offloading anyway. The store is built

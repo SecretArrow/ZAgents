@@ -17,6 +17,12 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- v1.44.0 speech dictation (runtime-requested, never forced) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- v1.61.0 floating avatar media: camera capture of photo/video per
+         activity (image_picker). The camera FEATURE stays optional so the
+         app still installs on camera-less devices; the gallery/local-file
+         import path needs no permission at all (Android photo picker). -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <!-- v1.54.1 — cleartext (plain HTTP) stays enabled BY DESIGN: it is a
          functional requirement, not an oversight. External Ollama on the
          LAN is plain HTTP by default (Ollama serves no TLS), the web
