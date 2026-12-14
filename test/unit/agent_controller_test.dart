@@ -1717,12 +1717,19 @@ void main() {
       );
       // Do NOT await: the run must be in flight while we inspect the list.
       final Future<void> inFlight = controller.send('chat baru B');
-      // Let the loop reach the persist-at-start point.
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-
-      final List<ChatSummary> summaries = await container
-          .read(chatStoreProvider)
-          .listSummaries();
+      // Poll-bound wait for the persist-at-start flush. The run is HELD
+      // by the gated LLM call, so it stays in flight no matter how long
+      // the store takes — the fixed 80ms sleep raced on loaded CI
+      // runners (the v1.64.0 release gate flake) while this wait keeps
+      // the asserted property intact: the session row exists BEFORE
+      // the run can ever finish.
+      final store = container.read(chatStoreProvider);
+      List<ChatSummary> summaries = const <ChatSummary>[];
+      final Stopwatch clock = Stopwatch()..start();
+      while (summaries.isEmpty && clock.elapsed < const Duration(seconds: 5)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        summaries = await store.listSummaries();
+      }
       expect(summaries, hasLength(1));
       expect(summaries.single.title, 'chat baru B');
 

@@ -4,6 +4,22 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.64.1 — the release-gate flake fix: persist-at-start waits for the row, not the clock
+
+The v1.64.0 release gate failed on a single flake (the CI unit shards and the
+local full suite were green on the same tree): `persist-at-start (v1.28.0)
+a brand-new session appears in the chat list while its run is still in flight`
+slept a fixed 80 ms after `send()` and then expected the session row in the
+store — on a loaded runner the persist-at-start flush can lose that race.
+
+- The test now polls `ChatStore.listSummaries()` on a bounded 5 s deadline
+  instead of sleeping. The asserted property is unchanged and actually
+  STRONGER: the LLM call is gated by a `Completer` the test completes only
+  afterwards, so the run is provably still in flight the whole time — the
+  session row must exist before the run can ever finish. (Same convention as
+  v1.59.1 / v1.60.1: the v1.64.0 tag stays as-is; the clean head ships as
+  1.64.1.)
+
 ## v1.64.0 — the AI works IN the live browser, never opens it
 
 v1.63.0 let the agent push the Live Browser screen open itself
