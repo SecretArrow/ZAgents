@@ -346,7 +346,11 @@ Map<String, dynamic> openCodeSessionControlBody(OpenCodeControlMode mode) {
           },
         ],
         'permission': <OpenCodePermissionRuleV1>[
-          <String, String>{'permission': '*', 'pattern': '*', 'action': 'allow'},
+          <String, String>{
+            'permission': '*',
+            'pattern': '*',
+            'action': 'allow',
+          },
         ],
       };
     case OpenCodeControlMode.aiOnly:
@@ -578,17 +582,13 @@ class OpenCodeServeClient extends LlmClient {
   OpenCodeServeClient({
     http.Client? client,
     bool offloadIsolate = true,
-    OpenCodeControlMode Function()? modeReader,
+    this._modeReader,
   }) : _injected = client,
-      // `offloadIsolate` cannot be an initializing formal: the parameter
-      // stays publicly named while the field is private.
-      // ignore: prefer_initializing_formals
-      _offloadIsolate = offloadIsolate,
-      // v1.65.0 — the control-mode getter, re-read at every session
-      // create. Null (tests, side-call constructions) means the
-      // fullControl default — the pre-v1.65.0 behavior.
-      _modeReader = modeReader,
-      super(client: client);
+       // `offloadIsolate` cannot be an initializing formal: the parameter
+       // stays publicly named while the field is private.
+       // ignore: prefer_initializing_formals
+       _offloadIsolate = offloadIsolate,
+       super(client: client);
 
   /// Mirrors the base class's private injected-transport field so this
   /// transport reuses the same test double across all of its requests.
@@ -1463,11 +1463,11 @@ class OpenCodeServeClient extends LlmClient {
     OpenCodeModelRef? ref, {
     OpenCodeControlMode? controlMode,
   }) => OpenCodeSessionEntry(
-        sessionId: sessionId,
-        providerId: ref?.providerID,
-        modelId: ref?.id,
-        controlMode: (controlMode ?? _resolveMode()).name,
-      );
+    sessionId: sessionId,
+    providerId: ref?.providerID,
+    modelId: ref?.id,
+    controlMode: (controlMode ?? _resolveMode()).name,
+  );
 
   /// v1.65.0 — true when [entry]'s remembered session was created under
   /// [mode]. A LEGACY entry (no controlMode recorded, pre-v1.65.0)

@@ -282,10 +282,11 @@ void main() {
       // rules in BOTH wire shapes on every create.
       final Map<String, dynamic> createBody =
           jsonDecode(server.bodies.single) as Map<String, dynamic>;
-      expect(
-        createBody.keys.toList(),
-        <String>['model', 'permissions', 'permission'],
-      );
+      expect(createBody.keys.toList(), <String>[
+        'model',
+        'permissions',
+        'permission',
+      ]);
       expect(createBody['permissions'], <Map<String, String>>[
         <String, String>{'action': '*', 'resource': '*', 'effect': 'allow'},
         <String, String>{

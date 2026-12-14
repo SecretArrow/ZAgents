@@ -140,10 +140,7 @@ void main() {
         tryParseOpenCodeControlMode('fullControl'),
         OpenCodeControlMode.fullControl,
       );
-      expect(
-        tryParseOpenCodeControlMode('aiOnly'),
-        OpenCodeControlMode.aiOnly,
-      );
+      expect(tryParseOpenCodeControlMode('aiOnly'), OpenCodeControlMode.aiOnly);
     });
 
     test('tolerant: blank, null and unknown names degrade to null', () {
@@ -159,8 +156,7 @@ void main() {
   });
 
   group('openCodeSessionControlBody', () {
-    test('fullControl: allow-all in both shapes + explicit publish allow',
-        () {
+    test('fullControl: allow-all in both shapes + explicit publish allow', () {
       expect(
         openCodeSessionControlBody(OpenCodeControlMode.fullControl),
         _fullControlBodyFields,
@@ -176,123 +172,139 @@ void main() {
   });
 
   group('OpenCodeServeClient control mode', () {
-    test('no reader: fullControl default, body carries the allow-all rules',
-        () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
-      final _ScriptedServer server = _ScriptedServer(<Object>[_create('ses_1')]);
-      final OpenCodeServeClient client = OpenCodeServeClient(
-        client: server.asClient,
-      );
+    test(
+      'no reader: fullControl default, body carries the allow-all rules',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final _ScriptedServer server = _ScriptedServer(<Object>[
+          _create('ses_1'),
+        ]);
+        final OpenCodeServeClient client = OpenCodeServeClient(
+          client: server.asClient,
+        );
 
-      expect(client.resolveControlMode(), OpenCodeControlMode.fullControl);
+        expect(client.resolveControlMode(), OpenCodeControlMode.fullControl);
 
-      final String id = await client.ensureSession(
-        config: _config,
-        conversationKey: 'chat-1',
-      );
-      expect(id, 'ses_1');
-      final Map<String, dynamic> body = _bodyOf(server, 0);
-      expect(body['permissions'], _fullControlBodyFields['permissions']);
-      expect(body['permission'], _fullControlBodyFields['permission']);
-    });
+        final String id = await client.ensureSession(
+          config: _config,
+          conversationKey: 'chat-1',
+        );
+        expect(id, 'ses_1');
+        final Map<String, dynamic> body = _bodyOf(server, 0);
+        expect(body['permissions'], _fullControlBodyFields['permissions']);
+        expect(body['permission'], _fullControlBodyFields['permission']);
+      },
+    );
 
-    test('aiOnly reader: deny-all ruleset on the create, mode saved in the row',
-        () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
-      final _ScriptedServer server = _ScriptedServer(<Object>[_create('ses_2')]);
-      final OpenCodeServeClient client = OpenCodeServeClient(
-        client: server.asClient,
-        modeReader: () => OpenCodeControlMode.aiOnly,
-      );
+    test(
+      'aiOnly reader: deny-all ruleset on the create, mode saved in the row',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final _ScriptedServer server = _ScriptedServer(<Object>[
+          _create('ses_2'),
+        ]);
+        final OpenCodeServeClient client = OpenCodeServeClient(
+          client: server.asClient,
+          modeReader: () => OpenCodeControlMode.aiOnly,
+        );
 
-      final String id = await client.ensureSession(
-        config: _config,
-        conversationKey: 'chat-1',
-      );
-      expect(id, 'ses_2');
-      expect(server.urls.single, 'http://127.0.0.1:4096/api/session');
-      final Map<String, dynamic> body = _bodyOf(server, 0);
-      expect(body['permissions'], _aiOnlyBodyFields['permissions']);
-      expect(body['permission'], _aiOnlyBodyFields['permission']);
+        final String id = await client.ensureSession(
+          config: _config,
+          conversationKey: 'chat-1',
+        );
+        expect(id, 'ses_2');
+        expect(server.urls.single, 'http://127.0.0.1:4096/api/session');
+        final Map<String, dynamic> body = _bodyOf(server, 0);
+        expect(body['permissions'], _aiOnlyBodyFields['permissions']);
+        expect(body['permission'], _aiOnlyBodyFields['permission']);
 
-      // The binding remembers the mode it was created under.
-      final OpenCodeSessionRegistry registry =
-          await OpenCodeSessionRegistry.create();
-      final OpenCodeSessionEntry? entry = await registry.find('chat-1');
-      expect(entry?.sessionId, 'ses_2');
-      expect(entry?.controlMode, 'aiOnly');
-    });
+        // The binding remembers the mode it was created under.
+        final OpenCodeSessionRegistry registry =
+            await OpenCodeSessionRegistry.create();
+        final OpenCodeSessionEntry? entry = await registry.find('chat-1');
+        expect(entry?.sessionId, 'ses_2');
+        expect(entry?.controlMode, 'aiOnly');
+      },
+    );
 
-    test('legacy row (no controlMode) reads as fullControl: NO recreate',
-        () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{
-        OpenCodeSessionRegistry.kPrefsKey:
-            '{"chat-1":{"sessionId":"ses_9",'
-            '"providerId":"anthropic","modelId":"claude-sonnet-4-5"}}',
-      });
-      final _ScriptedServer server = _ScriptedServer(<Object>[]);
-      final OpenCodeServeClient client = OpenCodeServeClient(
-        client: server.asClient,
-      );
+    test(
+      'legacy row (no controlMode) reads as fullControl: NO recreate',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          OpenCodeSessionRegistry.kPrefsKey:
+              '{"chat-1":{"sessionId":"ses_9",'
+              '"providerId":"anthropic","modelId":"claude-sonnet-4-5"}}',
+        });
+        final _ScriptedServer server = _ScriptedServer(<Object>[]);
+        final OpenCodeServeClient client = OpenCodeServeClient(
+          client: server.asClient,
+        );
 
-      final String id = await client.ensureSession(
-        config: _config,
-        conversationKey: 'chat-1',
-      );
-      expect(id, 'ses_9');
-      expect(server.methods, isEmpty);
-    });
+        final String id = await client.ensureSession(
+          config: _config,
+          conversationKey: 'chat-1',
+        );
+        expect(id, 'ses_9');
+        expect(server.methods, isEmpty);
+      },
+    );
 
-    test('mode flip: the binding is dropped and a FRESH session is created',
-        () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{
-        OpenCodeSessionRegistry.kPrefsKey:
-            '{"chat-1":{"sessionId":"ses_old","controlMode":"aiOnly"}}',
-      });
-      final _ScriptedServer server = _ScriptedServer(<Object>[_create('ses_new')]);
-      final OpenCodeServeClient client = OpenCodeServeClient(
-        client: server.asClient,
-        // The setting flipped since ses_old was bound.
-        modeReader: () => OpenCodeControlMode.fullControl,
-      );
+    test(
+      'mode flip: the binding is dropped and a FRESH session is created',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          OpenCodeSessionRegistry.kPrefsKey:
+              '{"chat-1":{"sessionId":"ses_old","controlMode":"aiOnly"}}',
+        });
+        final _ScriptedServer server = _ScriptedServer(<Object>[
+          _create('ses_new'),
+        ]);
+        final OpenCodeServeClient client = OpenCodeServeClient(
+          client: server.asClient,
+          // The setting flipped since ses_old was bound.
+          modeReader: () => OpenCodeControlMode.fullControl,
+        );
 
-      final String id = await client.ensureSession(
-        config: _config,
-        conversationKey: 'chat-1',
-      );
-      expect(id, 'ses_new');
-      expect(server.methods, <String>['POST']);
-      final Map<String, dynamic> body = _bodyOf(server, 0);
-      expect(body['permissions'], _fullControlBodyFields['permissions']);
-      expect(body['permission'], _fullControlBodyFields['permission']);
+        final String id = await client.ensureSession(
+          config: _config,
+          conversationKey: 'chat-1',
+        );
+        expect(id, 'ses_new');
+        expect(server.methods, <String>['POST']);
+        final Map<String, dynamic> body = _bodyOf(server, 0);
+        expect(body['permissions'], _fullControlBodyFields['permissions']);
+        expect(body['permission'], _fullControlBodyFields['permission']);
 
-      // The registry re-binds the key under the NEW session and mode.
-      final OpenCodeSessionRegistry registry =
-          await OpenCodeSessionRegistry.create();
-      final OpenCodeSessionEntry? entry = await registry.find('chat-1');
-      expect(entry?.sessionId, 'ses_new');
-      expect(entry?.controlMode, 'fullControl');
-    });
+        // The registry re-binds the key under the NEW session and mode.
+        final OpenCodeSessionRegistry registry =
+            await OpenCodeSessionRegistry.create();
+        final OpenCodeSessionEntry? entry = await registry.find('chat-1');
+        expect(entry?.sessionId, 'ses_new');
+        expect(entry?.controlMode, 'fullControl');
+      },
+    );
 
-    test('same mode on the binding: remembered id returned untouched',
-        () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{
-        OpenCodeSessionRegistry.kPrefsKey:
-            '{"chat-1":{"sessionId":"ses_same","controlMode":"aiOnly"}}',
-      });
-      final _ScriptedServer server = _ScriptedServer(<Object>[]);
-      final OpenCodeServeClient client = OpenCodeServeClient(
-        client: server.asClient,
-        modeReader: () => OpenCodeControlMode.aiOnly,
-      );
+    test(
+      'same mode on the binding: remembered id returned untouched',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          OpenCodeSessionRegistry.kPrefsKey:
+              '{"chat-1":{"sessionId":"ses_same","controlMode":"aiOnly"}}',
+        });
+        final _ScriptedServer server = _ScriptedServer(<Object>[]);
+        final OpenCodeServeClient client = OpenCodeServeClient(
+          client: server.asClient,
+          modeReader: () => OpenCodeControlMode.aiOnly,
+        );
 
-      final String id = await client.ensureSession(
-        config: _config,
-        conversationKey: 'chat-1',
-      );
-      expect(id, 'ses_same');
-      expect(server.methods, isEmpty);
-    });
+        final String id = await client.ensureSession(
+          config: _config,
+          conversationKey: 'chat-1',
+        );
+        expect(id, 'ses_same');
+        expect(server.methods, isEmpty);
+      },
+    );
   });
 
   group('OpenCodeTaskRunner control-mode guard', () {

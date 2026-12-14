@@ -1288,8 +1288,7 @@ class AppSettings {
     uaDesktopId: uaDesktopId ?? this.uaDesktopId,
     uaAndroidId: uaAndroidId ?? this.uaAndroidId,
     opencodeExecutionMode: opencodeExecutionMode ?? this.opencodeExecutionMode,
-    opencodeControlMode:
-        opencodeControlMode ?? this.opencodeControlMode,
+    opencodeControlMode: opencodeControlMode ?? this.opencodeControlMode,
     voiceResponseLanguage: voiceResponseLanguage ?? this.voiceResponseLanguage,
     voiceAutoDetect: voiceAutoDetect ?? this.voiceAutoDetect,
     voiceTtsVoice: voiceTtsVoice ?? this.voiceTtsVoice,

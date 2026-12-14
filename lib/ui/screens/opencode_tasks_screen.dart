@@ -11,10 +11,7 @@ import '../../models/models.dart'
     show AppSettings, LlmEngine, ProviderPreset, newId;
 import '../../services/llm_client.dart' show LlmConfig;
 import '../../services/opencode_client.dart'
-    show
-        OpenCodeControlMode,
-        OpenCodeServeClient,
-        tryParseOpenCodeControlMode;
+    show OpenCodeControlMode, OpenCodeServeClient, tryParseOpenCodeControlMode;
 import '../../services/opencode_task_model.dart';
 import '../../services/opencode_task_repository.dart';
 import '../../services/opencode_task_runner.dart';
