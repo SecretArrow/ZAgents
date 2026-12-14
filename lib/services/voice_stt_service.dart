@@ -21,16 +21,30 @@ import 'voice_languages.dart';
 ///
 /// * every terminal event (the `done` status, any recognizer error —
 ///   `error_no_match` / `error_speech_timeout` are the silence
-///   heartbeat of an open line) schedules ONE re-listen [rearmGap]
-///   later, same locale, same callbacks — the turn loop never notices
-///   the platform cycling underneath;
-/// * a re-listen the platform refuses counts against [_rearmBudget];
-///   five consecutive refusals disarm the loop and surface
-///   'error_listening_failed' (the CALL stays up — only the hang-up
-///   button ends it; the panel shows the error line);
+///   heartbeat of an open line — and v1.62.0 also a `notListening`
+///   that outlives its `done`, which some OEM recognizers never send)
+///   schedules ONE re-listen later, same locale, same callbacks — the
+///   turn loop never notices the platform cycling underneath;
+/// * v1.62.0 — a re-listen the platform refuses enters a BACKOFF
+///   LADDER: retry k waits `rearmGap * 2^k` (300ms, 600ms, 1.2s, 2.4s,
+///   4.8s), so a slow recognizer teardown (the old fixed 300ms budget
+///   burned all five retries in 1.5s and the line went permanently
+///   deaf — the "only listens once" bug) now gets ~9s of patience.
+///   The ladder RESETS on every successful re-listen and on every
+///   settled final (a producing session is a healthy session);
+///   [_rearmBudget] consecutive refusals still disarm the loop and
+///   surface 'error_listening_failed' (the CALL stays up — only the
+///   hang-up button ends it; the panel shows the error line);
+/// * v1.62.0 — a PERMISSION error (`error_permission`,
+///   `error_insufficient_permissions`) disarms the loop IMMEDIATELY
+///   and forever (the OS revoked the mic — retry churn would be
+///   noise) and reports the error name verbatim;
 /// * a `listening` status observed AFTER a re-arm was scheduled proves
 ///   a session came up on its own, and the pending re-arm aborts — the
-///   race shield that keeps one mic and one session, no churn loops;
+///   race shield that keeps one mic and one session, no churn loops
+///   (v1.62.0: the shield is re-checked INSIDE the re-listen itself,
+///   so a session born between the timer firing and the engine call
+///   is respected too);
 /// * [stop] disarms the loop outright (pending re-arms die with the
 ///   generation they captured), so an explicit stop is the only thing
 ///   that ends the mic in call mode.
@@ -75,8 +89,11 @@ class VoiceSttService {
   late final int Function()? _nowMicros;
 
   /// How many consecutive refused re-listens the call loop tolerates
-  /// before it gives up (and says so once) — transient engine refusals
-  /// self-heal, a revoked permission stops the churn.
+  /// before it gives up (and says so once) — with the v1.62.0 backoff
+  /// ladder the five retries stretch across ~9s instead of 1.5s, so a
+  /// slow recognizer teardown self-heals and only a truly dead engine
+  /// (a revoked permission disarms instantly instead) ever reaches
+  /// the verdict.
   static const int _rearmBudget = 5;
 
   bool? _ready;
@@ -250,22 +267,45 @@ class VoiceSttService {
   /// and the timer aborts when the call ended (generation), or a
   /// session came up on its own AFTER the schedule (a `listening`
   /// status beat the gap — the mic is alive, nothing to re-arm).
-  void _scheduleRearm(int generation) {
+  ///
+  /// v1.62.0 — [gap] overrides the ladder step: the plain terminal
+  /// events use the backoff gap, a `notListening` uses a slower one
+  /// (some OEM recognizers end sessions with `notListening` and never
+  /// deliver the `done` — the slower arm gives a stale status time to
+  /// settle, and the race shield still aborts a wrongly armed timer).
+  void _scheduleRearm(int generation, {Duration? gap}) {
     if (!_callMode || generation != _generation) return;
     final int scheduledAt = _now();
     _rearmTimer?.cancel();
-    _rearmTimer = Timer(rearmGap, () {
+    _rearmTimer = Timer(gap ?? _ladderGap(), () {
       _rearmTimer = null;
       if (!_callMode || generation != _generation) return;
       if (_lastListeningMicros > scheduledAt) return;
-      unawaited(_rearm(generation));
+      unawaited(_rearm(generation, scheduledAt));
     });
   }
 
+  /// v1.62.0 — the refusal backoff: retry k waits `rearmGap * 2^k`, so
+  /// the five budget retries stretch across ~9.3s at the default gap
+  /// instead of the flat 1.5s that went permanently deaf on slow
+  /// devices. [_refusedRears] RESETS on every healthy event (a
+  /// successful re-listen, a `listening` status, a settled final), so
+  /// only CONSECUTIVE refusals count.
+  Duration _ladderGap() {
+    final int step = _refusedRears < 0
+        ? 0
+        : (_refusedRears > 16 ? 16 : _refusedRears);
+    return rearmGap * (1 << step);
+  }
+
   /// The re-listen itself: same locale, same callbacks. A session the
-  /// call stopped mid-arm is torn down; a refusal feeds the budget.
-  Future<void> _rearm(int generation) async {
+  /// call stopped mid-arm is torn down; a refusal feeds the ladder.
+  /// v1.62.0 — the schedule's race shield is re-checked here too: a
+  /// session that came up on its own between the timer firing and
+  /// this engine call aborts the re-listen (one mic, one session).
+  Future<void> _rearm(int generation, int scheduledAt) async {
     if (!_callMode || generation != _generation) return;
+    if (_lastListeningMicros > scheduledAt) return;
     final String? locale = _activeLocaleId;
     if (locale == null) return;
     try {
@@ -298,7 +338,9 @@ class VoiceSttService {
   }
 
   /// One more refusal for the ledger: past the budget the loop disarms
-  /// and reports 'error_listening_failed' once.
+  /// and reports 'error_listening_failed' once. v1.62.0 — the next
+  /// retry rides the LADDER (its gap doubles with every refusal), so
+  /// a busy recognizer is given ~9s of patience before the verdict.
   void _refuseRearm(int generation) {
     _refusedRears++;
     if (_refusedRears >= _rearmBudget) {
@@ -362,6 +404,11 @@ class VoiceSttService {
   void _onPlatformResult(SpeechRecognitionResult result) {
     final String words = result.recognizedWords;
     if (result.finalResult) {
+      // A settled final is proof the line is alive and producing —
+      // v1.62.0: the refusal ladder resets here, so a session that
+      // keeps delivering speech never burns its retry budget on the
+      // platform's own teardown hiccups.
+      _refusedRears = 0;
       final void Function(String text)? onFinal = _onFinal;
       if (onFinal != null) _runGuarded(() => onFinal(words));
     } else {
@@ -380,10 +427,23 @@ class VoiceSttService {
       case SpeechToText.listeningStatus:
         _listening = true;
         _lastListeningMicros = _now();
+        // A session that reports listening is a healthy session — the
+        // v1.62.0 refusal ladder starts over with it.
+        _refusedRears = 0;
       case SpeechToText.notListeningStatus:
         // Microphone closed but the final flush may still arrive —
-        // only done/error/stop truly end the session for the UI.
+        // done/error/stop truly end the session for the UI. v1.62.0:
+        // some OEM recognizers end a session with `notListening` and
+        // NEVER deliver the `done` — the old loop waited forever and
+        // the line went silently deaf ("sometimes it just stops
+        // listening"). In call mode a `notListening` therefore gets
+        // its own SLOWER re-arm; a `done` arriving anyway just
+        // replaces the timer (single-flight), and the race shield
+        // aborts a wrongly armed timer.
         _listening = false;
+        if (_callMode) {
+          _scheduleRearm(_generation, gap: rearmGap * 4);
+        }
       case SpeechToText.doneStatus:
         _listening = false;
         // Android's dictation session ends here after EVERY settled
@@ -397,6 +457,16 @@ class VoiceSttService {
   void _onPlatformError(SpeechRecognitionError error) {
     // cancelOnError is on: the platform ends the session itself.
     _listening = false;
+    // v1.62.0 — a revoked mic disarms the loop IMMEDIATELY: the OS
+    // will refuse every re-listen until the user re-grants the
+    // permission, so retry churn would only burn battery and hide
+    // the real cause. The error name reaches the controller verbatim;
+    // IT decides how the call ends.
+    if (_isPermissionError(error.errorMsg)) {
+      _disarm();
+      _notifyError(error.errorMsg);
+      return;
+    }
     if (_callMode) {
       // error_no_match / error_speech_timeout are the silence
       // heartbeat of an open call line; every dead session gets the
@@ -404,6 +474,13 @@ class VoiceSttService {
       _scheduleRearm(_generation);
     }
     _notifyError(error.errorMsg);
+  }
+
+  /// True for the permission-denied channel errors — the only ones
+  /// that never self-heal, mirroring [SpeechService]'s mapping.
+  bool _isPermissionError(String message) {
+    return message == 'error_permission' ||
+        message == 'error_insufficient_permissions';
   }
 
   void _notifyError(String message) {

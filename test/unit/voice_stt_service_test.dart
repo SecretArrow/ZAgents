@@ -468,6 +468,138 @@ void main() {
     });
   });
 
+  // v1.62.0 — the never-deaf hardening: permission errors disarm
+  // instantly (no churn on a revoked mic), a `notListening` that
+  // outlives its `done` still re-arms (OEM recognizers that never send
+  // one), and the refusal ladder resets on every healthy event so
+  // only CONSECUTIVE refusals count.
+  group('auto-restart hardening (v1.62.0)', () {
+    test(
+      'a permission error disarms the loop immediately — no re-arm churn',
+      () async {
+        final _FakeSpeechToText fake = _FakeSpeechToText();
+        final VoiceSttService service = VoiceSttService(
+          engine: fake,
+          rearmGap: Duration.zero,
+        );
+        final List<String> errors = <String>[];
+        await service.listen(
+          localeCode: 'en',
+          onPartial: (String text) {},
+          onFinal: (String text) {},
+          onError: errors.add,
+          autoRestart: true,
+        );
+
+        // The OS revoked the mic mid-call: the name surfaces verbatim
+        // (the controller maps it to the permission note) and the
+        // loop NEVER retries — not on the error, not on a later done.
+        fake.emitError(SpeechRecognitionError('error_permission', true));
+        await _flushRears();
+        expect(errors, <String>['error_permission']);
+        expect(service.isListening, isFalse);
+
+        fake.emitStatus(SpeechToText.doneStatus);
+        await _flushRears();
+        expect(fake.listenCalls, 1);
+      },
+    );
+
+    test('notListening without done still re-arms (OEM recognizers that '
+        'never send done)', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      final VoiceSttService service = VoiceSttService(
+        engine: fake,
+        rearmGap: Duration.zero,
+      );
+      await service.listen(
+        localeCode: 'en',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+        autoRestart: true,
+      );
+
+      // The old loop only re-armed on done/error: a session that
+      // ends with notListening went SILENTLY deaf. The slower arm
+      // still fires (a done arriving later would just replace it).
+      fake.emitStatus(SpeechToText.listeningStatus);
+      fake.emitStatus(SpeechToText.notListeningStatus);
+      await _flushRears();
+
+      expect(fake.listenCalls, 2);
+      expect(service.isListening, isTrue);
+    });
+
+    test('a notListening-scheduled re-arm aborts when a session comes up on '
+        'its own first (one mic, one session)', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      int clockMicros = 1000;
+      final VoiceSttService service = VoiceSttService(
+        engine: fake,
+        rearmGap: Duration.zero,
+        nowMicros: () => clockMicros,
+      );
+      await service.listen(
+        localeCode: 'en',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+        autoRestart: true,
+      );
+
+      // An OEM-style notListening schedules the slower re-arm…
+      clockMicros = 2000;
+      fake.emitStatus(SpeechToText.listeningStatus);
+      fake.emitStatus(SpeechToText.notListeningStatus);
+      // …and before it fires, the platform's own session comes up
+      // (a late status from a fresh arm): the pending re-listen
+      // aborts instead of stacking a second mic session.
+      clockMicros = 3000;
+      fake.emitStatus(SpeechToText.listeningStatus);
+      await _flushRears();
+
+      expect(fake.listenCalls, 1);
+      expect(service.isListening, isTrue);
+    });
+
+    test('the refusal ladder resets on a healthy session — only '
+        'CONSECUTIVE refusals disarm', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      fake.throwingListen = true;
+      final VoiceSttService service = VoiceSttService(
+        engine: fake,
+        // Real gaps, ladder-shaped: 10ms base, doubling per refusal.
+        rearmGap: const Duration(milliseconds: 10),
+      );
+      final List<String> errors = <String>[];
+      await service.listen(
+        localeCode: 'en',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+        onError: errors.add,
+        autoRestart: true,
+      );
+      // Initial arm refused (attempt 1) → retry scheduled at 20ms.
+
+      // The engine frees up BEFORE the retry ladder burns out: the
+      // retry SUCCEEDS and the ladder resets.
+      fake.throwingListen = false;
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(fake.listenCalls, 2);
+      expect(service.isListening, isTrue);
+      expect(errors, isEmpty);
+
+      // A refusal storm follows: five CONSECUTIVE refusals are
+      // needed to reach the verdict (cumulative counting would have
+      // disarmed after four more, at cumulative 5).
+      fake.throwingListen = true;
+      fake.emitStatus(SpeechToText.doneStatus);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(fake.listenCalls, 7); // 2 healthy + the 5-refusal chain
+      expect(errors, <String>['error_listening_failed']);
+      expect(service.isListening, isFalse);
+    });
+  });
+
   // v1.60.0 — the call mode: Android ends a dictation session after
   // every settled utterance, silence timeout and error, so the call's
   // mic must re-arm ITSELF until the hang-up — a continuous two-way

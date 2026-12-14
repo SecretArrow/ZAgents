@@ -38,6 +38,13 @@ import '../../test/support/test_doubles.dart'
 ///    re-arms its own mic, DROPS the echo of its own spoken reply
 ///    (never answers itself), and a second turn runs over the same
 ///    open line until the hang-up button;
+///  * v1.62.0 PROMPT-QUEUE multitasking: utterances settled while the
+///    agent works ALL queue as their own chat prompts and run strictly
+///    in speaking order (nothing spoken is overwritten or dropped), a
+///    cumulative final re-delivery collapses into one prompt, a
+///    barge-in cuts a HANGING utterance and the next turn still runs,
+///    and the composer dictation mic is refused while the call owns
+///    the recognizer;
 ///  * AI processing (default ON): the raw transcript is refined by the
 ///    provider first (call 1), the cleaned text is what lands in the
 ///    chat (call 2);
@@ -133,6 +140,25 @@ void main() {
   /// second speak entry, not the first).
   Future<void> flushSecondSpeak(WidgetTester tester) async {
     for (int i = 0; i < 30 && tts.speakCount < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 30),
+    );
+  }
+
+  /// v1.62.0 — generic real-time flush: pumps until [condition] holds
+  /// (bounded), then settles whatever frames remain. Used for the
+  /// prompt-queue flows whose several sequential turns each ride real
+  /// persistence IO on the event loop.
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    bool Function() condition, {
+    int maxSlices = 150,
+  }) async {
+    for (int i = 0; i < maxSlices && !condition(); i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     await tester.pumpAndSettle(
@@ -422,6 +448,179 @@ void main() {
     },
   );
 
+  // v1.62.0 — the PROMPT QUEUE: every settled utterance is one queued
+  // prompt exactly like a typed message, worked in speaking order;
+  // nothing spoken while the agent works is ever overwritten or
+  // dropped, and a barge-in over a hung engine unwedges the loop.
+  testWidgets(
+    'multitasking: utterances spoken while the agent works ALL become chat '
+    'prompts in order',
+    (WidgetTester tester) async {
+      final _GatedTurnLlm llm = _GatedTurnLlm(<AssistantTurn>[
+        AssistantTurn(content: 'Jawaban pertama.'),
+        AssistantTurn(content: 'Jawaban kedua.'),
+        AssistantTurn(content: 'Jawaban ketiga.'),
+      ]);
+      await tester.pumpWidget(wrap(llm: llm));
+      await tester.pump();
+      await captureContainer(tester);
+      await startCall(tester);
+
+      // Turn 1 runs and holds on the gate — the agent is provably
+      // busy while the user keeps talking.
+      stt.emitResult(stt.resultOf('tolong buatkan aplikasi', true));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(llm.calls, hasLength(1));
+
+      // The user keeps speaking while the agent works: BOTH further
+      // utterances must queue as their own prompts (the old newest-
+      // wins slot discarded the first of them).
+      stt.emitResult(stt.resultOf('tolong buatkan laporan', true));
+      stt.emitResult(stt.resultOf('tolong buatkan ringkasan', true));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Release the agent's run: turn 1 lands and speaks, then the
+      // queued turns run strictly in speaking order.
+      llm.releaseFirst();
+      await pumpUntil(tester, () => tts.speakCount >= 3);
+
+      final List<ChatMessage> messages = captured
+          .read(chatControllerProvider)
+          .messages;
+      expect(messages.map((ChatMessage m) => m.content), <String>[
+        'tolong buatkan aplikasi',
+        'Jawaban pertama.',
+        'tolong buatkan laporan',
+        'Jawaban kedua.',
+        'tolong buatkan ringkasan',
+        'Jawaban ketiga.',
+      ]);
+      expect(llm.calls, hasLength(3));
+      expect(tts.log, contains('speak:Jawaban ketiga.'));
+      expect(
+        captured.read(voiceCallControllerProvider).phase,
+        VoiceCallPhase.listening,
+      );
+    },
+  );
+
+  testWidgets(
+    'a cumulative final re-delivery (a, a b) collapses into ONE queued '
+    'prompt while the earlier final is still queued',
+    (WidgetTester tester) async {
+      final _GatedTurnLlm llm = _GatedTurnLlm(<AssistantTurn>[
+        AssistantTurn(content: 'Jawaban pertama.'),
+        AssistantTurn(content: 'Jawaban kedua.'),
+      ]);
+      await tester.pumpWidget(wrap(llm: llm));
+      await tester.pump();
+      await captureContainer(tester);
+      await startCall(tester);
+
+      // Turn 1 holds the agent busy.
+      stt.emitResult(stt.resultOf('tolong buatkan aplikasi', true));
+      await tester.pump(const Duration(milliseconds: 100));
+      // A second utterance is queued, then the platform RE-DELIVERS it
+      // cumulatively (iOS-style: the same utterance, more of it).
+      stt.emitResult(stt.resultOf('tolong buatkan laporan', true));
+      stt.emitResult(stt.resultOf('tolong buatkan laporan keuangan', true));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      llm.releaseFirst();
+      await pumpUntil(tester, () => tts.speakCount >= 2);
+
+      // ONE queued prompt, not two near-duplicates: the cumulative
+      // re-delivery REPLACED the queued tail.
+      final List<ChatMessage> messages = captured
+          .read(chatControllerProvider)
+          .messages;
+      expect(messages.map((ChatMessage m) => m.content), <String>[
+        'tolong buatkan aplikasi',
+        'Jawaban pertama.',
+        'tolong buatkan laporan keuangan',
+        'Jawaban kedua.',
+      ]);
+      expect(llm.calls, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'a barge-in cuts a HANGING utterance and the next turn still runs '
+    '(the cut completer unwedges the loop)',
+    (WidgetTester tester) async {
+      final ScriptedLlmClient llm = ScriptedLlmClient(<AssistantTurn>[
+        AssistantTurn(content: 'Jawaban pertama.'),
+        AssistantTurn(content: 'Jawaban kedua.'),
+      ]);
+      // The FIRST speak never settles — an engine whose speak()
+      // future hangs after its stop (a real flutter_tts behavior on
+      // some platforms). Only the barge-in's cut completer may
+      // release the turn.
+      tts.hangSpeaksBefore = 1;
+      await tester.pumpWidget(wrap(llm: llm));
+      await tester.pump();
+      await captureContainer(tester);
+      await startCall(tester);
+
+      stt.emitResult(stt.resultOf('tolong buatkan aplikasi', true));
+      await pumpUntil(
+        tester,
+        () =>
+            captured.read(voiceCallControllerProvider).phase ==
+            VoiceCallPhase.speaking,
+      );
+      expect(tts.log, contains('speak:Jawaban pertama.'));
+
+      // The user barge-ins over the hung utterance: the cut releases
+      // the turn NOW and the new prompt must still be processed.
+      stt.emitResult(stt.resultOf('tolong buatkan juga laporan', true));
+      await pumpUntil(tester, () => tts.speakCount >= 2);
+
+      final List<ChatMessage> messages = captured
+          .read(chatControllerProvider)
+          .messages;
+      expect(messages.map((ChatMessage m) => m.content), <String>[
+        'tolong buatkan aplikasi',
+        'Jawaban pertama.',
+        'tolong buatkan juga laporan',
+        'Jawaban kedua.',
+      ]);
+      expect(tts.log, contains('speak:Jawaban kedua.'));
+      expect(tts.log, contains('tts:stop'));
+      expect(
+        captured.read(voiceCallControllerProvider).phase,
+        VoiceCallPhase.listening,
+      );
+    },
+  );
+
+  testWidgets('the composer dictation mic is refused while a call is live (one '
+      'recognizer, one owner)', (WidgetTester tester) async {
+    final ScriptedLlmClient llm = ScriptedLlmClient(<AssistantTurn>[
+      AssistantTurn(content: 'unused'),
+    ]);
+    await tester.pumpWidget(wrap(llm: llm));
+    await tester.pump();
+    await captureContainer(tester);
+    await startCall(tester);
+    final int callListens = stt.listenCalls;
+    expect(callListens, 1);
+
+    await tester.tap(find.byKey(const Key('mic-button')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    // Refused with the hint; the call's recognizer never touched.
+    expect(
+      find.text('The voice call is using the microphone — hang up first'),
+      findsOneWidget,
+    );
+    expect(stt.listenCalls, callListens);
+    expect(
+      captured.read(voiceCallControllerProvider).phase,
+      VoiceCallPhase.listening,
+    );
+  });
+
   testWidgets('the end button stops mic and speaker and hides the panel', (
     WidgetTester tester,
   ) async {
@@ -630,7 +829,16 @@ class _FakeSpeechToText implements SpeechToText {
 /// Scripted flutter_tts engine: records every engine call into [log],
 /// answers getLanguages with a usable set (en-US + id-ID).
 class _FakeTtsEngine extends FlutterTts {
+  _FakeTtsEngine();
+
   final List<String> log = <String>[];
+
+  /// v1.62.0 — when non-null, the first [hangSpeaksBefore] speak()
+  /// calls return a future that NEVER settles (an engine whose
+  /// speak() promise hangs after its stop) — the cut-completer
+  /// regression harness.
+  int? hangSpeaksBefore;
+  int _speakIndex = 0;
 
   /// How many utterances were spoken so far.
   int get speakCount =>
@@ -660,6 +868,10 @@ class _FakeTtsEngine extends FlutterTts {
   @override
   Future<dynamic> speak(String text, {bool focus = false}) async {
     log.add('speak:$text');
+    _speakIndex++;
+    if (hangSpeaksBefore != null && _speakIndex <= hangSpeaksBefore!) {
+      return Completer<dynamic>().future; // deliberately never settles
+    }
     return 1;
   }
 

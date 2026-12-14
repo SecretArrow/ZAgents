@@ -11,6 +11,8 @@ import '../../models/models.dart';
 import '../../services/attachment_service.dart';
 import '../../services/skill_registry.dart';
 import '../../services/speech_service.dart';
+import '../../services/voice_call_controller.dart'
+    show VoiceCallPhase, voiceCallControllerProvider;
 import '../screens/browser_screen.dart';
 import '../screens/prompt_library_screen.dart';
 import '../theme.dart';
@@ -349,7 +351,18 @@ class ComposerActionsController extends Notifier<ComposerActionsState> {
   /// and the next tap stops it. Final recognition results are appended to
   /// the composer text (per-chat draft, so they survive a chat switch);
   /// partials only feed the inline preview row.
+  ///
+  /// v1.62.0 — one platform recognizer, one owner: while a voice call is
+  /// live the CALL owns the mic; a dictation started on top would tear
+  /// the call's session down mid-line and the call's re-arm would kill
+  /// the dictation right back (the erratic "sometimes it stops
+  /// listening"). The tap is refused with a hint — the call panel is
+  /// the microphone surface during a call.
   Future<void> toggleMic(BuildContext context) async {
+    if (ref.read(voiceCallControllerProvider).phase != VoiceCallPhase.ended) {
+      _snack(context, stringsOf(context).speechBusyDuringCall);
+      return;
+    }
     if (state.listening) {
       await ref.read(speechServiceProvider).stop();
       return;

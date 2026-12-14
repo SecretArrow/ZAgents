@@ -113,6 +113,10 @@ abstract class AppStrings {
   String get speechListening;
   String get speechUnavailable;
   String get speechPermissionDenied;
+
+  /// v1.62.0 — the composer mic is refused because the voice call owns
+  /// the one platform recognizer.
+  String get speechBusyDuringCall;
   String get imageTooLarge;
   String get imageNotAnImage;
 
@@ -1160,6 +1164,10 @@ class AppStringsEn implements AppStrings {
 
   @override
   String get speechListening => 'Listening…';
+
+  @override
+  String get speechBusyDuringCall =>
+      'The voice call is using the microphone — hang up first';
 
   @override
   String get speechUnavailable =>
@@ -3287,6 +3295,10 @@ class AppStringsId implements AppStrings {
 
   @override
   String get speechListening => 'Mendengarkan…';
+
+  @override
+  String get speechBusyDuringCall =>
+      'Panggilan suara sedang memakai mikrofon — tutup dulu';
 
   @override
   String get speechUnavailable =>

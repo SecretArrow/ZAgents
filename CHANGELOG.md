@@ -4,6 +4,45 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.62.0 — the voice call that keeps listening: prompt-queue multitasking and a never-deaf mic
+
+The call line stopped listening after the first utterance on many devices, and
+everything spoken while the agent worked could be silently lost. This release
+rebuilds the call around two guarantees: the mic never goes deaf on its own,
+and every settled utterance is one queued prompt — multitasking by design.
+
+- **Never-deaf re-arm loop** (`voice_stt_service.dart`): a refused re-listen
+  now enters an exponential backoff ladder (300ms, 600ms, 1.2s, 2.4s, 4.8s —
+  ~9s of patience instead of the flat 1.5s that burned all five retries while
+  the recognizer was still tearing down, the "only listens once" bug); the
+  ladder resets on every healthy event (a successful re-listen, a `listening`
+  status, a settled final). A `notListening` that outlives its `done` (OEM
+  recognizers that never send one) gets its own slower re-arm — the old loop
+  waited forever and went silently deaf. A permission error disarms the loop
+  immediately and surfaces honestly instead of churning. The one-mic race
+  shield is re-checked inside the re-listen itself.
+- **The prompt queue** (`voice_call_controller.dart`): settled utterances FIFO
+  into a bounded queue (8) and run strictly in speaking order, each exactly
+  like the same words typed into the composer — speaking while the agent
+  thinks, works a long tool run or answers aloud now queues instructions
+  instead of overwriting them (the old newest-wins slot discarded everything
+  but the last utterance). Cumulative final re-delivery (a, a b, a b c) is
+  collapsed while the earlier final is still queued. A busy chat past the
+  patience cap re-queues the utterance at the head — never dropped, never
+  refined twice — and the wait caps now COMPLETE their waiters so a wedged
+  chat run can no longer park the turn loop forever.
+- **Barge-in that cannot wedge**: a cut completer releases the awaiting speak
+  the instant it is cut (barge-in, hang-up, restart) — an engine whose
+  speak() future never settles can no longer freeze the turn loop; a fresh
+  call starts from a hard-reset loop (queue, in-flight flag, hanging speak).
+- **One recognizer, one owner** (`composer_actions.dart`): the composer
+  dictation mic is refused with a localized hint while a voice call is live
+  (the call is the microphone surface), and starting a call stops any
+  running dictation so the composer's listening state stays honest.
+- Tests: STT re-arm regressions (permission disarm, `notListening` re-arm,
+  ladder reset), panel flows for the three-utterance queue, cumulative-final
+  collapse, the hanging-TTS barge-in, and the composer-mic guard.
+
 ## v1.58.0 — the multilingual real-time voice call system
 
 Two-way voice calls in ~40 languages on the device's own STT/TTS engines,

@@ -72,6 +72,10 @@ class AppStringsEs implements AppStrings {
   String get speechListening => 'Escuchando…';
 
   @override
+  String get speechBusyDuringCall =>
+      'La llamada de voz está usando el micrófono — cuelga primero';
+
+  @override
   String get speechUnavailable =>
       'El reconocimiento de voz no está disponible en este dispositivo.';
 
