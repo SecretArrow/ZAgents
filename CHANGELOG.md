@@ -4,6 +4,43 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.65.0 — the OpenCode control mode: full VM control, or just another AI provider
+
+OpenCode Serve was all-or-nothing: the server-side agent always ran with
+its full tool loop on the VM, whether the user wanted that or not.
+v1.65.0 makes the capability a user choice — Settings (while OpenCode
+Serve is the active provider) gains a control-mode selector with two
+modes, enforced at the PROTOCOL level, not the prompt level:
+
+- **Full Control** (default) — the session is created with an allow-all
+  ruleset applied on top of the agent's rules (the verified OpenCode
+  Serve 2.5.1 `POST /api/session` `permissions` field), so the agent
+  really drives the VM: shell, files, the works — and nothing can block
+  on an "ask" that a headless server has no client to answer. The one
+  action 2.5.1 refuses to grant through a blanket allow
+  (`artifact_publish`) gets an explicit allow rule for the same reason.
+  This is the pre-v1.65.0 behavior, now explicit and config-proof.
+- **AI only** — the session carries a deny-all ruleset. The 2.5.1
+  server filters every fully-denied action out of the tool catalog
+  before the model request is built, so the model is sent ZERO tools
+  and the provider behaves exactly like any other LLM provider
+  (OpenRouter, Z.AI, ...): plain chat, VM untouched; any hallucinated
+  tool call is denied at execution too. Task delegation refuses to run
+  in this mode (the record fails fast with "switch the control mode
+  back to Full Control"), and the chat-side execution toggle is skipped
+  so turns stay plain streamed chats.
+
+Wire fidelity: the ruleset rides the create body in BOTH protocol
+generations — `permissions` (the 2.x rule `{action, resource, effect}`)
+and `permission` (the 1.x rule `{permission, pattern, action}`) — each
+decoder ignores the foreign key, so one body serves both. A mode flip
+does not re-permission an existing server session (the update endpoint
+is outside the verified digest and the 1.x endpoint only MERGES); the
+remembered binding is dropped and the next turn creates a FRESH
+session under the new ruleset, exactly like the existing 404 self-heal.
+Legacy bindings (pre-v1.65.0 rows, no recorded mode) read as
+fullControl, so nothing recreates on upgrade.
+
 ## v1.64.1 — the release-gate flake fix: persist-at-start waits for the row, not the clock
 
 The v1.64.0 release gate failed on a single flake (the CI unit shards and the

@@ -277,10 +277,26 @@ void main() {
       expect(server.methods, <String>['POST']);
       expect(server.urls.single, 'http://127.0.0.1:4096/api/session');
       _checkAuthOnEvery(server);
-      // Persistent-style create: model only — the server titles it.
+      // Persistent-style create: model only (the server titles it)
+      // plus the v1.65.0 control-mode ruleset — the default fullControl
+      // rules in BOTH wire shapes on every create.
       final Map<String, dynamic> createBody =
           jsonDecode(server.bodies.single) as Map<String, dynamic>;
-      expect(createBody.keys.toList(), <String>['model']);
+      expect(
+        createBody.keys.toList(),
+        <String>['model', 'permissions', 'permission'],
+      );
+      expect(createBody['permissions'], <Map<String, String>>[
+        <String, String>{'action': '*', 'resource': '*', 'effect': 'allow'},
+        <String, String>{
+          'action': 'artifact_publish',
+          'resource': '*',
+          'effect': 'allow',
+        },
+      ]);
+      expect(createBody['permission'], <Map<String, String>>[
+        <String, String>{'permission': '*', 'pattern': '*', 'action': 'allow'},
+      ]);
       // The registry binds the task key to the session with the pair.
       final OpenCodeSessionRegistry registry =
           await OpenCodeSessionRegistry.create();

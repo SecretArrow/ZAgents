@@ -1042,6 +1042,11 @@ class AppSettings {
     this.uaAndroidId = 1,
     // v1.57.0 — OpenCode Serve execution mode (chat-side delegation).
     this.opencodeExecutionMode = false,
+    // v1.65.0 — OpenCode Serve control mode: 'fullControl' (default, the
+    // agent fully drives the VM) or 'aiOnly' (plain LLM behavior, the
+    // VM is untouched). Parsed with tryParseOpenCodeControlMode at the
+    // seams; stored as the enum's name.
+    this.opencodeControlMode = 'fullControl',
     // v1.58.0 — multilingual voice call system (voice_* services).
     this.voiceResponseLanguage = 'auto',
     this.voiceAutoDetect = true,
@@ -1165,6 +1170,16 @@ class AppSettings {
   /// of a plain streamed completion. OFF by default: plain chat behavior.
   final bool opencodeExecutionMode;
 
+  /// v1.65.0 — OpenCode Serve control mode, the enum NAME of the
+  /// [OpenCodeControlMode] the user picked: 'fullControl' (default —
+  /// the session ruleset allows the agent everything on the VM) or
+  /// 'aiOnly' (deny-all ruleset — the server sends the model ZERO
+  /// tools, so the provider behaves like any other plain LLM and task
+  /// delegation refuses to run). Kept as a string so settings JSON
+  /// stays schemaless like the other string-enum fields; an unknown
+  /// value parses back to fullControl.
+  final String opencodeControlMode;
+
   /// v1.58.0 — base language the agent answers in during voice calls:
   /// 'auto' (default) follows the detected spoken language, otherwise a
   /// base code from the voice language registry (e.g. 'id').
@@ -1235,6 +1250,7 @@ class AppSettings {
     int? uaDesktopId,
     int? uaAndroidId,
     bool? opencodeExecutionMode,
+    String? opencodeControlMode,
     String? voiceResponseLanguage,
     bool? voiceAutoDetect,
     String? voiceTtsVoice,
@@ -1272,6 +1288,8 @@ class AppSettings {
     uaDesktopId: uaDesktopId ?? this.uaDesktopId,
     uaAndroidId: uaAndroidId ?? this.uaAndroidId,
     opencodeExecutionMode: opencodeExecutionMode ?? this.opencodeExecutionMode,
+    opencodeControlMode:
+        opencodeControlMode ?? this.opencodeControlMode,
     voiceResponseLanguage: voiceResponseLanguage ?? this.voiceResponseLanguage,
     voiceAutoDetect: voiceAutoDetect ?? this.voiceAutoDetect,
     voiceTtsVoice: voiceTtsVoice ?? this.voiceTtsVoice,
@@ -1309,6 +1327,7 @@ class AppSettings {
     'uaDesktopId': uaDesktopId,
     'uaAndroidId': uaAndroidId,
     'opencodeExecutionMode': opencodeExecutionMode,
+    'opencodeControlMode': opencodeControlMode,
     'voiceResponseLanguage': voiceResponseLanguage,
     'voiceAutoDetect': voiceAutoDetect,
     'voiceTtsVoice': voiceTtsVoice,
@@ -1351,6 +1370,8 @@ class AppSettings {
       uaDesktopId: json['uaDesktopId'] as int? ?? 1,
       uaAndroidId: json['uaAndroidId'] as int? ?? 1,
       opencodeExecutionMode: json['opencodeExecutionMode'] as bool? ?? false,
+      opencodeControlMode:
+          json['opencodeControlMode'] as String? ?? 'fullControl',
       voiceResponseLanguage: json['voiceResponseLanguage'] as String? ?? 'auto',
       voiceAutoDetect: json['voiceAutoDetect'] as bool? ?? true,
       voiceTtsVoice: json['voiceTtsVoice'] as String? ?? '',
@@ -1438,6 +1459,8 @@ class AppSettings {
       uaAndroidId: uaAndroidId,
       // v1.57.0 — forwarded per the RULE above.
       opencodeExecutionMode: opencodeExecutionMode,
+      // v1.65.0 — forwarded per the RULE above.
+      opencodeControlMode: opencodeControlMode,
       // v1.58.0 — forwarded per the RULE above.
       voiceResponseLanguage: voiceResponseLanguage,
       voiceAutoDetect: voiceAutoDetect,

@@ -8,6 +8,8 @@ import '../../di.dart';
 import '../../services/app_lock_service.dart';
 import '../../services/background_service.dart';
 import '../../services/backup_service.dart';
+import '../../services/opencode_client.dart'
+    show OpenCodeControlMode, tryParseOpenCodeControlMode;
 import '../../services/update_checker.dart' show UpdateCheckResult;
 import '../../l10n/app_strings.dart';
 import '../../models/models.dart';
@@ -105,6 +107,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ThemeModeSetting? themeMode,
     UaMode? uaMode,
     bool? opencodeExecutionMode,
+    String? opencodeControlMode,
   }) {
     final AppSettings current = ref.read(settingsProvider);
     ref
@@ -133,6 +136,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             uaMode: uaMode,
             opencodeExecutionMode:
                 opencodeExecutionMode ?? current.opencodeExecutionMode,
+            opencodeControlMode:
+                opencodeControlMode ?? current.opencodeControlMode,
           ),
         );
     if (mounted) {
@@ -439,6 +444,63 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             // Serve engine is the active provider — other engines never run
             // the execution path, so the tile would be a dead switch.
             if (settings.engine == LlmEngine.opencodeServe) ...<Widget>[
+              // -- OpenCode control mode (v1.65.0) ---------------------------
+              // How much of the connected VM the OpenCode agent may
+              // control. Full Control (default): the session ruleset
+              // allows everything, so the agent really drives the VM —
+              // shell, files, the works, no ask-gates that a headless
+              // server could never answer. AI Only: a deny-all ruleset,
+              // the model is sent ZERO tools and the provider behaves
+              // like any other plain LLM — the VM stays untouched and
+              // task delegation is refused. Flipping the mode starts a
+              // FRESH server-side session per conversation on the next
+              // turn (the old one ran the wrong ruleset).
+              _card(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(strings.opencodeControlModeTitle),
+                    const SizedBox(height: 4),
+                    Text(
+                      strings.opencodeControlModeSubtitle,
+                      style: TextStyle(fontSize: 12, color: palette.muted),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<String>(
+                        key: const Key('opencode-control-mode-segmented'),
+                        segments: <ButtonSegment<String>>[
+                          ButtonSegment<String>(
+                            value: 'fullControl',
+                            icon: const Icon(Icons.terminal_rounded, size: 18),
+                            label: Text(strings.opencodeControlModeFull),
+                          ),
+                          ButtonSegment<String>(
+                            value: 'aiOnly',
+                            icon: const Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 18,
+                            ),
+                            label: Text(strings.opencodeControlModeAiOnly),
+                          ),
+                        ],
+                        selected: <String>{
+                          (tryParseOpenCodeControlMode(
+                                    settings.opencodeControlMode,
+                                  ) ??
+                                  OpenCodeControlMode.fullControl)
+                              .name,
+                        },
+                        onSelectionChanged: (Set<String> selection) =>
+                            _commit(opencodeControlMode: selection.first),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
               _card(
                 child: SwitchListTile(
                   key: const Key('opencode-execution-toggle'),

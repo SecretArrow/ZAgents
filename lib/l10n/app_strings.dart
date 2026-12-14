@@ -905,6 +905,15 @@ abstract class AppStrings {
   String get opencodeExecutionTitle;
   String get opencodeExecutionSubtitle;
 
+  // -- OpenCode control mode (v1.65.0) -----------------------------------
+  /// Settings selector (shown only while the OpenCode Serve engine is
+  /// the active provider): the title + explanatory subtitle of the
+  /// control-mode card and the two segment labels.
+  String get opencodeControlModeTitle;
+  String get opencodeControlModeSubtitle;
+  String get opencodeControlModeFull;
+  String get opencodeControlModeAiOnly;
+
   // -- OpenCode Tasks screen (v1.57.0) -----------------------------------
   /// Tasks manager title (app bar) and the Settings tile that opens it.
   String get opencodeTasksTitle;
@@ -2985,6 +2994,20 @@ class AppStringsEn implements AppStrings {
   String get opencodeExecutionSubtitle =>
       'Send chat tasks to the connected opencode serve VM for autonomous '
       'multi-step execution';
+
+  // -- OpenCode control mode (v1.65.0) -----------------------------------
+  @override
+  String get opencodeControlModeTitle => 'OpenCode control mode';
+  @override
+  String get opencodeControlModeSubtitle =>
+      'Full Control lets the agent drive the whole VM (shell, files, '
+      'everything — no ask-gates); AI Only turns the provider into a '
+      'plain chat model with zero VM tools. Switching starts a fresh '
+      'server session per chat.';
+  @override
+  String get opencodeControlModeFull => 'Full Control';
+  @override
+  String get opencodeControlModeAiOnly => 'AI only';
 
   // -- OpenCode Tasks screen (v1.57.0) -----------------------------------
   @override
@@ -5142,6 +5165,20 @@ class AppStringsId implements AppStrings {
   String get opencodeExecutionSubtitle =>
       'Kirim tugas chat ke VM opencode serve yang tersambung untuk '
       'dieksekusi otonom dalam banyak langkah';
+
+  // -- OpenCode control mode (v1.65.0) -----------------------------------
+  @override
+  String get opencodeControlModeTitle => 'Mode kontrol OpenCode';
+  @override
+  String get opencodeControlModeSubtitle =>
+      'Full Control membuat agent mengendalikan seluruh VM (shell, file, '
+      'semuanya — tanpa gerbang izin); AI Only membuat provider jadi '
+      'model chat biasa tanpa tool VM. Ganti mode memulai sesi server '
+      'baru untuk tiap chat.';
+  @override
+  String get opencodeControlModeFull => 'Full Control';
+  @override
+  String get opencodeControlModeAiOnly => 'Hanya AI';
 
   // -- OpenCode Tasks screen (v1.57.0) -----------------------------------
   @override

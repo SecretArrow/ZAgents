@@ -7,11 +7,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Immutable and const-constructible: the OpenCode transport creates one
 /// when the server answers a session create, and re-reads the
 /// provider/model pair only as bookkeeping to keep its config in sync.
+///
+/// v1.65.0 adds [controlMode] — the name of the OpenCode control mode
+/// the session was created under ('fullControl' | 'aiOnly'), so a later
+/// mode flip detects the stale binding and re-binds to a fresh session
+/// instead of reusing one that runs the wrong permission ruleset.
 class OpenCodeSessionEntry {
   const OpenCodeSessionEntry({
     required this.sessionId,
     this.providerId,
     this.modelId,
+    this.controlMode,
   });
 
   /// Server-side session id — the only required field.
@@ -23,12 +29,18 @@ class OpenCodeSessionEntry {
   /// Model the session was created with; null when unknown.
   final String? modelId;
 
+  /// v1.65.0 — the control mode the session was created under; null for
+  /// legacy rows (pre-v1.65.0), which the transport reads as fullControl
+  /// (those sessions were created without any ruleset).
+  final String? controlMode;
+
   /// Serializable form; optional fields are omitted when null so rows stay
   /// small and older payloads decode back with the optionals at null.
   Map<String, dynamic> toJson() => <String, dynamic>{
     'sessionId': sessionId,
     if (providerId != null) 'providerId': providerId,
     if (modelId != null) 'modelId': modelId,
+    if (controlMode != null) 'controlMode': controlMode,
   };
 
   /// Tolerant decoder: unknown keys are ignored; missing or non-string
@@ -40,6 +52,7 @@ class OpenCodeSessionEntry {
         sessionId: _readString(json['sessionId']) ?? '',
         providerId: _readString(json['providerId']),
         modelId: _readString(json['modelId']),
+        controlMode: _readString(json['controlMode']),
       );
 
   static String? _readString(dynamic value) => value is String ? value : null;

@@ -129,6 +129,33 @@ class OpenCodeTaskRunner {
       return stamped;
     }
 
+    // v1.65.0 — AI-Only control mode fails the delegation BEFORE it
+    // starts: the session this runner would drive carries a deny-all
+    // ruleset (the server sends the model ZERO tools), so a delegated
+    // objective could never touch the VM, let alone verify real work —
+    // the run would just burn turns narrating. The record lands failed
+    // with the actionable message; transient chat-side runs surface
+    // the same text through their caller's error path.
+    if (client.resolveControlMode() == OpenCodeControlMode.aiOnly) {
+      const String message =
+          'OpenCode Serve is in AI-Only mode — switch the control mode '
+          'back to Full Control in Settings to delegate tasks to the VM.';
+      final OpenCodeTaskRecord failed = await commit(
+        task.copyWith(
+          status: OpenCodeTaskStatus.failed,
+          error: message,
+          finishedAt: clock(),
+        ),
+      );
+      return OpenCodeTaskResult(
+        status: OpenCodeTaskStatus.failed,
+        summary: message,
+        turns: 0,
+        artifacts: failed.artifacts,
+        error: message,
+      );
+    }
+
     // The original task's approval — the decision text quotes it, even
     // though the record below drops it immediately.
     final OpenCodeApprovalRequest? resumeApproval = task.approval;

@@ -10,7 +10,11 @@ import '../../l10n/app_strings.dart';
 import '../../models/models.dart'
     show AppSettings, LlmEngine, ProviderPreset, newId;
 import '../../services/llm_client.dart' show LlmConfig;
-import '../../services/opencode_client.dart' show OpenCodeServeClient;
+import '../../services/opencode_client.dart'
+    show
+        OpenCodeControlMode,
+        OpenCodeServeClient,
+        tryParseOpenCodeControlMode;
 import '../../services/opencode_task_model.dart';
 import '../../services/opencode_task_repository.dart';
 import '../../services/opencode_task_runner.dart';
@@ -252,7 +256,17 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
     _inFlight.add(task.id);
     _abortFlags[task.id] = false;
     final OpenCodeTaskRunner runner = OpenCodeTaskRunner(
-      client: OpenCodeServeClient(),
+      client: OpenCodeServeClient(
+        // v1.65.0 — the control-mode choice from Settings decides
+        // whether this screen may delegate at all: an aiOnly provider
+        // fails the task before any request (the guard message tells
+        // the user to switch back to Full Control).
+        modeReader: () =>
+            tryParseOpenCodeControlMode(
+              ref.read(settingsProvider).opencodeControlMode,
+            ) ??
+            OpenCodeControlMode.fullControl,
+      ),
       repository: repository,
     );
     unawaited(() async {

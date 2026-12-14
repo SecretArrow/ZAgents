@@ -2506,8 +2506,15 @@ class ChatController extends Notifier<ChatState> {
         // task runner instead of a plain streamed completion. A null
         // return (no extractable text objective / transport) falls
         // through to the normal path below — never a crash.
+        //
+        // v1.65.0 — AI-Only control mode skips the delegation entirely:
+        // a denied-tools session cannot DO anything on the VM, so the
+        // turn stays a plain streamed chat (the provider then behaves
+        // exactly like any other LLM provider — the point of the mode).
         if (settings.engine == LlmEngine.opencodeServe &&
-            settings.opencodeExecutionMode) {
+            settings.opencodeExecutionMode &&
+            tryParseOpenCodeControlMode(settings.opencodeControlMode) !=
+                OpenCodeControlMode.aiOnly) {
           final AssistantTurn? executed = await _completeViaOpenCodeExecution(
             config: config,
             messages: wire,

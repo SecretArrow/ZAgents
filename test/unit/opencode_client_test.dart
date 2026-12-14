@@ -1030,12 +1030,25 @@ void main() {
       expect(entry?.providerId, 'anthropic');
       expect(entry?.modelId, 'claude-sonnet-4-5');
 
-      // The persistent create body carries the model ONLY — the server
-      // generates the title itself from the first message, exactly like
-      // it does for the official client.
+      // The persistent create body carries the model ONLY for the
+      // classic fields (the server generates the title itself from
+      // the first message, exactly like it does for the official
+      // client) — plus the v1.65.0 control-mode ruleset in both wire
+      // shapes (the default fullControl allow-all).
       final Map<String, dynamic> createBody =
           jsonDecode(server.bodies[0]) as Map<String, dynamic>;
-      expect(createBody.keys, <String>['model']);
+      expect(createBody.keys, <String>['model', 'permissions', 'permission']);
+      expect(createBody['permissions'], <Map<String, String>>[
+        <String, String>{'action': '*', 'resource': '*', 'effect': 'allow'},
+        <String, String>{
+          'action': 'artifact_publish',
+          'resource': '*',
+          'effect': 'allow',
+        },
+      ]);
+      expect(createBody['permission'], <Map<String, String>>[
+        <String, String>{'permission': '*', 'pattern': '*', 'action': 'allow'},
+      ]);
 
       // The prompt is ONLY the new user message — no flattening, no
       // system context, on either turn.

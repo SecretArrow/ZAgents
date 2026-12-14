@@ -200,7 +200,21 @@ final documentsDirProvider = Provider<DocumentsDirResolver>(
 final llmClientProvider = Provider<LlmClient>((ref) {
   final AppSettings settings = ref.watch(settingsProvider);
   return settings.engine == LlmEngine.opencodeServe
-      ? OpenCodeServeClient()
+      ? OpenCodeServeClient(
+          // v1.65.0 — the control-mode choice, re-read at every session
+          // create (a Settings flip applies to the NEXT turn; the
+          // remembered binding of a flipped conversation is dropped and
+          // re-created under the new ruleset). The reader reads the
+          // CURRENT settings instead of the watched snapshot so a
+          // mid-flight change is honored even if some other provider
+          // rebuild races; an unknown stored value parses back to the
+          // fullControl default.
+          modeReader: () =>
+              tryParseOpenCodeControlMode(
+                ref.read(settingsProvider).opencodeControlMode,
+              ) ??
+              OpenCodeControlMode.fullControl,
+        )
       : AgentRouterLlmClient();
 });
 

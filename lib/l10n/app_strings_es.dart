@@ -1956,6 +1956,20 @@ class AppStringsEs implements AppStrings {
       'Envía las tareas del chat a la VM de opencode serve conectada para '
       'su ejecución autónoma en varios pasos';
 
+  // -- OpenCode control mode (v1.65.0) -----------------------------------
+  @override
+  String get opencodeControlModeTitle => 'Modo de control de OpenCode';
+  @override
+  String get opencodeControlModeSubtitle =>
+      'Control total deja que el agente maneje toda la VM (shell, '
+      'archivos, todo — sin puertas de permiso); Solo AI convierte el '
+      'proveedor en un modelo de chat simple sin herramientas de la VM. '
+      'Cambiar de modo inicia una sesión nueva del servidor por chat.';
+  @override
+  String get opencodeControlModeFull => 'Control total';
+  @override
+  String get opencodeControlModeAiOnly => 'Solo AI';
+
   // -- OpenCode Tasks screen (v1.57.0) -----------------------------------
   @override
   String get opencodeTasksTitle => 'Tareas de OpenCode';

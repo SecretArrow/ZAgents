@@ -120,6 +120,24 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
     process is alive (execution-mode chats additionally honor the
     existing run-in-background setting); and approval enforcement is
     cooperative, not a sandbox.
+  - **OpenCode control mode (v1.65.0)** — how much of the VM the OpenCode
+    agent may control is now a user choice, enforced at the PROTOCOL
+    level (the session's permission ruleset, not a prompt suggestion):
+    the **control-mode selector** in Settings (shown only while OpenCode
+    Serve is the active provider) offers **Full Control** (default — the
+    session is created with an allow-all ruleset, so the agent really
+    drives the VM: shell, files, the works, and nothing can block on an
+    "ask" no headless client could answer; verified against OpenCode
+    Serve 2.5.1 `POST /api/session` `permissions`) or **AI only** (a
+    deny-all ruleset — the 2.5.1 server drops every fully-denied action
+    from the tool catalog before building the model request, so the
+    model receives ZERO tools and the provider behaves exactly like any
+    other LLM provider: plain chat, VM untouched; delegated tasks fail
+    fast with a switch-back hint). The ruleset rides the create body in
+    both protocol generations (`permissions` 2.x / `permission` 1.x);
+    a mode flip starts a fresh server-side session per chat (the old
+    binding ran the other mode's ruleset); legacy bindings read as
+    Full Control.
 - **Katalog model live** — pemilih model selalu terikat ke **provider yang
   di-set default di Settings** (nama provider + host tampil di header) dan
   mengambil daftar langsung dari `GET {baseUrl}/models`, lengkap dengan:

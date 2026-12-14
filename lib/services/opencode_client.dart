@@ -124,6 +124,41 @@ import 'wire_transports.dart';
 /// happens inside runTurn — the CALLER forgets the key, re-ensures and
 /// retries.
 ///
+/// ## Control mode — v1.65.0
+///
+/// OpenCode Serve is TWO providers in one, and the user picks which one
+/// via Settings → OpenCode control mode (the setting flows in through
+/// the constructor's [OpenCodeServeClient.modeReader], re-read on every
+/// session create so a mid-flight flip applies to the NEXT turn):
+///
+/// * [OpenCodeControlMode.fullControl] — the agent REALLY controls the
+///   VM: the session is created with an allow-all ruleset that overrides
+///   both the agent's defaults and the server's config, so nothing ever
+///   blocks on an "ask" that no interactive client is present to answer
+///   (a headless `opencode serve` turn that asks would hang until the
+///   wait budget runs out). This is the pre-v1.65.0 behavior, now
+///   explicit and config-proof.
+/// * [OpenCodeControlMode.aiOnly] — the provider behaves like any other
+///   LLM provider (OpenRouter, Z.AI, ...): the session carries a
+///   deny-all ruleset, which the VERIFIED OpenCode 2.5.1 server turns
+///   into a model request with ZERO tools (fully-denied actions are
+///   filtered out of the tool catalog before the request is built) —
+///   the model just chats. Any hallucinated tool call is denied at
+///   execution too, so the VM stays untouched. Task delegation
+///   (OpenCodeTaskRunner) refuses to run in this mode.
+///
+/// The ruleset rides the session-create body in BOTH wire shapes:
+/// `permissions` (the 2.x rule `{action, resource, effect}`, verified
+/// against OpenCode Serve 2.5.1 — `POST /api/session` accepts it
+/// "applied on top of the agent's rules") and `permission` (the 1.x
+/// rule `{permission, pattern, action}`, kept for older servers).
+/// Each generation's decoder ignores the other key, so one body serves
+/// both. A mode flip does NOT try to re-permission an existing server
+/// session (the update endpoint is not in the verified digest, and the
+/// 1.x endpoint MERGES instead of replacing): the remembered binding is
+/// dropped and the next turn creates a FRESH session under the new
+/// ruleset — the same self-healing the 404 path already uses.
+///
 /// ## Delete-chat cleanup
 ///
 /// [forgetOpenCodeSession] unbinds a conversation key and DELETEs its
@@ -245,6 +280,85 @@ OpenCodeModelRef? tryParseOpenCodeModelRef(String raw) {
     providerID: s.substring(0, slash),
     id: s.substring(slash + 1),
   );
+}
+
+/// v1.65.0 — how much of the connected VM the OpenCode agent may
+/// control. See the library doc's "Control mode" section for the full
+/// contract; the mode is a SETTINGS choice, resolved fresh at every
+/// session create.
+enum OpenCodeControlMode {
+  /// Full agent control of the VM (allow-all ruleset, no ask-hangs).
+  fullControl,
+
+  /// Plain LLM behavior — zero tools on the request, VM untouched.
+  aiOnly,
+}
+
+/// Parses a stored control-mode name — [OpenCodeControlMode.fullControl]
+/// or [OpenCodeControlMode.aiOnly] — tolerantly: blank input, an
+/// unknown name or a null degrades to null (the caller then applies the
+/// fullControl default). Pure function — unit-tested directly.
+OpenCodeControlMode? tryParseOpenCodeControlMode(String? raw) {
+  final String s = raw?.trim() ?? '';
+  if (s.isEmpty) return null;
+  for (final OpenCodeControlMode mode in OpenCodeControlMode.values) {
+    if (mode.name == s) return mode;
+  }
+  return null;
+}
+
+/// The v2.x ruleset rule shape (OpenCode Serve 2.5.1 digest), as sent in
+/// the session-create body's `permissions` field.
+typedef OpenCodePermissionRuleV2 = Map<String, String>;
+
+/// The 1.x twin, sent in the same body's `permission` field. The 2.x
+/// decoder ignores `permission`, the 1.x decoder ignores `permissions` —
+/// one body serves both protocol generations.
+typedef OpenCodePermissionRuleV1 = Map<String, String>;
+
+/// The permission body fields for [mode], ready to spread into the
+/// session-create body:
+///
+/// * fullControl — `*`/`*` allow in both shapes, plus the one
+///   v2-only explicit allow for `artifact_publish` (the single action
+///   the VERIFIED 2.5.1 policy refuses to grant through a blanket
+///   allow — `explicitActions` match only rules naming the action
+///   itself — which would otherwise ask and hang a headless turn). The
+///   1.x twin keeps the blanket allow only; 1.x has no such explicit
+///   action.
+/// * aiOnly — `*`/`*` deny in both shapes: the 2.5.1 server filters
+///   every fully-denied action out of the tool catalog (the model
+///   never sees a single tool) and denies any attempted call; the 1.x
+///   server denies at execute time.
+///
+/// Pure function — unit-tested directly (the shape is part of the
+/// wire contract, so the test pins it byte-for-byte).
+Map<String, dynamic> openCodeSessionControlBody(OpenCodeControlMode mode) {
+  switch (mode) {
+    case OpenCodeControlMode.fullControl:
+      return <String, dynamic>{
+        'permissions': <OpenCodePermissionRuleV2>[
+          <String, String>{'action': '*', 'resource': '*', 'effect': 'allow'},
+          <String, String>{
+            'action': 'artifact_publish',
+            'resource': '*',
+            'effect': 'allow',
+          },
+        ],
+        'permission': <OpenCodePermissionRuleV1>[
+          <String, String>{'permission': '*', 'pattern': '*', 'action': 'allow'},
+        ],
+      };
+    case OpenCodeControlMode.aiOnly:
+      return <String, dynamic>{
+        'permissions': <OpenCodePermissionRuleV2>[
+          <String, String>{'action': '*', 'resource': '*', 'effect': 'deny'},
+        ],
+        'permission': <OpenCodePermissionRuleV1>[
+          <String, String>{'permission': '*', 'pattern': '*', 'action': 'deny'},
+        ],
+      };
+  }
 }
 
 /// v1.57.0 — live tool-activity tap [OpenCodeServeClient.runTurn]
@@ -461,17 +575,39 @@ class OpenCodeServeClient extends LlmClient {
   // `_injected` below — one parameter, two destinations, so it cannot be
   // a plain super parameter.
   // ignore: use_super_parameters
-  OpenCodeServeClient({http.Client? client, bool offloadIsolate = true})
-    : _injected = client,
+  OpenCodeServeClient({
+    http.Client? client,
+    bool offloadIsolate = true,
+    OpenCodeControlMode Function()? modeReader,
+  }) : _injected = client,
       // `offloadIsolate` cannot be an initializing formal: the parameter
       // stays publicly named while the field is private.
       // ignore: prefer_initializing_formals
       _offloadIsolate = offloadIsolate,
+      // v1.65.0 — the control-mode getter, re-read at every session
+      // create. Null (tests, side-call constructions) means the
+      // fullControl default — the pre-v1.65.0 behavior.
+      _modeReader = modeReader,
       super(client: client);
 
   /// Mirrors the base class's private injected-transport field so this
   /// transport reuses the same test double across all of its requests.
   final http.Client? _injected;
+
+  /// v1.65.0 — answers the control mode RIGHT NOW (see the library
+  /// doc's "Control mode" section). Public so the task runner can
+  /// refuse delegations while the provider is aiOnly; the same getter
+  /// drives every session create.
+  OpenCodeControlMode resolveControlMode() => _resolveMode();
+
+  /// The control-mode getter injected at construction (null → the
+  /// fullControl default).
+  final OpenCodeControlMode Function()? _modeReader;
+
+  /// The mode to create the NEXT session under: the reader's answer, or
+  /// fullControl when none is wired.
+  OpenCodeControlMode _resolveMode() =>
+      _modeReader?.call() ?? OpenCodeControlMode.fullControl;
 
   /// v1.57.0 — when true (production) the JSON bodies are encoded inside
   /// `Isolate.run` exactly like the other transports; widget tests run
@@ -648,11 +784,14 @@ class OpenCodeServeClient extends LlmClient {
   /// v1.57.0 — resolves the session an execution task prompts: a
   /// non-empty [conversationKey] with a remembered binding answers that
   /// id untouched (no create, no model reconcile — the runner owns the
-  /// 404 heal); a miss creates a session carrying the config's
-  /// provider/model pair and registers it under the key, exactly like
-  /// [complete]'s first persistent turn; a null/blank key creates a
-  /// THROWAWAY session that is never registered — the caller deletes
-  /// it itself when done.
+  /// 404 heal) — UNLESS the binding was created under the OTHER control
+  /// mode (v1.65.0): the remembered session then runs the wrong ruleset,
+  /// so the binding is dropped and a FRESH session is created, saved
+  /// under the key and answered. A miss creates a session carrying the
+  /// config's provider/model pair and registers it under the key,
+  /// exactly like [complete]'s first persistent turn; a null/blank key
+  /// creates a THROWAWAY session that is never registered — the caller
+  /// deletes it itself when done.
   Future<String> ensureSession({
     required LlmConfig config,
     String? conversationKey,
@@ -665,6 +804,7 @@ class OpenCodeServeClient extends LlmClient {
     final bool ownsClient = callClient == null && _injected == null;
     try {
       final OpenCodeModelRef? modelRef = tryParseOpenCodeModelRef(config.model);
+      final OpenCodeControlMode mode = _resolveMode();
       final String key = conversationKey ?? '';
       if (key.trim().isEmpty) {
         return await _createSession(
@@ -677,7 +817,14 @@ class OpenCodeServeClient extends LlmClient {
       }
       final OpenCodeSessionEntry? found = await _findRememberedSession(key);
       if (found != null && found.sessionId.isNotEmpty) {
-        return found.sessionId;
+        if (_matchesControlMode(found, mode)) {
+          return found.sessionId;
+        }
+        // v1.65.0 — the remembered session was created under the OTHER
+        // control mode's ruleset: forget the binding, create a fresh
+        // session under the CURRENT mode (the old server-side session
+        // is left to the server; it is never reused).
+        await _forgetRememberedSession(key);
       }
       final String sessionId = await _createSession(
         effective,
@@ -686,7 +833,10 @@ class OpenCodeServeClient extends LlmClient {
         modelRef: modelRef,
         titled: false,
       );
-      await _rememberSession(key, _entryFor(sessionId, modelRef));
+      await _rememberSession(
+        key,
+        _entryFor(sessionId, modelRef, controlMode: mode),
+      );
       return sessionId;
     } finally {
       if (ownsClient) {
@@ -892,10 +1042,13 @@ class OpenCodeServeClient extends LlmClient {
     final String password = config.apiKey;
     final OpenCodeModelRef? modelRef = tryParseOpenCodeModelRef(config.model);
     final String key = config.conversationKey!;
+    final OpenCodeControlMode mode = _resolveMode();
     final OpenCodeSessionEntry? found = await _findRememberedSession(key);
     String sessionId;
     bool reused;
-    if (found != null && found.sessionId.isNotEmpty) {
+    if (found != null &&
+        found.sessionId.isNotEmpty &&
+        _matchesControlMode(found, mode)) {
       reused = true;
       sessionId = found.sessionId;
       await _reconcileSessionModel(
@@ -908,6 +1061,13 @@ class OpenCodeServeClient extends LlmClient {
       );
     } else {
       reused = false;
+      if (found != null) {
+        // v1.65.0 — the remembered session runs the OTHER control
+        // mode's ruleset (the setting flipped since it was created):
+        // drop the binding — the fresh session below replaces it. The
+        // server keeps the old session; this transport never reuses it.
+        await _forgetRememberedSession(key);
+      }
       sessionId = await _createSession(
         callClient,
         base: base,
@@ -915,7 +1075,10 @@ class OpenCodeServeClient extends LlmClient {
         modelRef: modelRef,
         titled: false,
       );
-      await _rememberSession(key, _entryFor(sessionId, modelRef));
+      await _rememberSession(
+        key,
+        _entryFor(sessionId, modelRef, controlMode: mode),
+      );
     }
     if (_abortRequested(shouldAbort)) {
       await _abortRun(
@@ -1293,13 +1456,31 @@ class OpenCodeServeClient extends LlmClient {
 
   /// The entry shape for [sessionId] with the model ref the transport
   /// just used (null pieces when the model was unparseable — the server
-  /// default).
-  OpenCodeSessionEntry _entryFor(String sessionId, OpenCodeModelRef? ref) =>
-      OpenCodeSessionEntry(
+  /// default) and, since v1.65.0, the control mode the session was
+  /// created under (a later flip detects the mismatch and re-binds).
+  OpenCodeSessionEntry _entryFor(
+    String sessionId,
+    OpenCodeModelRef? ref, {
+    OpenCodeControlMode? controlMode,
+  }) => OpenCodeSessionEntry(
         sessionId: sessionId,
         providerId: ref?.providerID,
         modelId: ref?.id,
+        controlMode: (controlMode ?? _resolveMode()).name,
       );
+
+  /// v1.65.0 — true when [entry]'s remembered session was created under
+  /// [mode]. A LEGACY entry (no controlMode recorded, pre-v1.65.0)
+  /// matches fullControl: those sessions were created without any
+  /// ruleset, which is the fullControl behavior. An unknown recorded
+  /// name degrades to fullControl the same way.
+  bool _matchesControlMode(
+    OpenCodeSessionEntry entry,
+    OpenCodeControlMode mode,
+  ) =>
+      (tryParseOpenCodeControlMode(entry.controlMode) ??
+          OpenCodeControlMode.fullControl) ==
+      mode;
 
   /// Refreshes a reused session's model when the preset's model changed
   /// since the binding was saved: best-effort
@@ -1336,6 +1517,8 @@ class OpenCodeServeClient extends LlmClient {
 
   /// The 404 self-heal: forget the dead binding, create a FRESH
   /// session, save it under the same conversation key, answer its id.
+  /// The fresh session carries the CURRENT control mode (v1.65.0) —
+  /// the old one died with the server anyway.
   Future<String> _healMissingSession(
     http.Client callClient, {
     required String base,
@@ -1351,7 +1534,10 @@ class OpenCodeServeClient extends LlmClient {
       modelRef: modelRef,
       titled: false,
     );
-    await _rememberSession(key, _entryFor(fresh, modelRef));
+    await _rememberSession(
+      key,
+      _entryFor(fresh, modelRef, controlMode: _resolveMode()),
+    );
     return fresh;
   }
 
@@ -1396,6 +1582,10 @@ class OpenCodeServeClient extends LlmClient {
   /// generates one from the first message, official-client style.
   /// Model refs are NOT validated at create time by the server — a
   /// bogus ref only fails later, at the run.
+  ///
+  /// v1.65.0 — the body also carries the control-mode ruleset in BOTH
+  /// wire shapes ([openCodeSessionControlBody]); a server that knows
+  /// neither shape ignores them both and keeps its defaults.
   Future<String> _createSession(
     http.Client callClient, {
     required String base,
@@ -1406,6 +1596,7 @@ class OpenCodeServeClient extends LlmClient {
     final Map<String, dynamic> body = <String, dynamic>{
       if (titled) 'title': kOpenCodeSessionTitle,
       if (modelRef != null) 'model': modelRef.toJson(),
+      ...openCodeSessionControlBody(_resolveMode()),
     };
     final http.Response response = await _post(
       callClient,
