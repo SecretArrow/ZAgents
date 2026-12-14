@@ -33,6 +33,8 @@ import 'services/device_shell.dart';
 import 'services/ip_guard.dart';
 import 'services/js_runtime.dart';
 import 'services/llm_client.dart';
+import 'services/live_browser_bridge.dart';
+import 'services/live_browser_controller.dart' show liveBrowserProvider;
 import 'services/local_ai/external_ollama_scanner.dart';
 import 'services/local_ai/llm_benchmark.dart';
 import 'services/local_ai/llm_server_controller.dart';
@@ -607,6 +609,20 @@ final toolExecutorProvider = Provider<ToolExecutor>((ref) {
     // root availability, so the agent can confirm what the user claims
     // instead of trusting a blind "yes".
     deviceStatus: () => ref.read(deviceShellServiceProvider),
+    // v1.63.0 — the AI-controlled live browser: the bridge adapts the
+    // UI-side LiveBrowserController onto the UI-free seam the executor
+    // depends on (browser_live_open / browser_live_status /
+    // browser_live_control).
+    liveBrowser: LiveBrowserBridge(
+      open: (String sessionId, {String? url, bool takeControl = true}) => ref
+          .read(liveBrowserProvider.notifier)
+          .requestOpen(sessionId, url: url, takeControl: takeControl),
+      status: (String sessionId) =>
+          ref.read(liveBrowserProvider.notifier).describeForModel(sessionId),
+      control: (String sessionId, {required bool take}) => ref
+          .read(liveBrowserProvider.notifier)
+          .controlForModel(sessionId, take: take),
+    ),
     // v1.38.1 — SKILL.md files bundled with the app binary behind
     // `skill_install builtin:<name>` (no network needed).
     bundledSkills: bundledSkills,

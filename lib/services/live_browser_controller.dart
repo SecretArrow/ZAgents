@@ -9,6 +9,7 @@ import '../l10n/app_strings.dart';
 import '../models/models.dart' show AppSettings;
 import 'browser_live_engine.dart';
 import 'browser_session_isolation.dart';
+import 'live_browser_bridge.dart';
 
 /// Who drives the live browser right now (v1.54.0).
 ///
@@ -19,6 +20,40 @@ import 'browser_session_isolation.dart';
 ///   `context: "live"` act on the page the user is watching.
 enum LiveBrowserMode { user, agent }
 
+/// v1.63.0 — a pending programmatic open of the Live Browser screen,
+/// emitted by [LiveBrowserController.requestOpen] and consumed by the
+/// HomeShell listener, which pushes the route. Lives in a provider
+/// (not inside the controller state) so the shell can `ref.listen` to
+/// exactly this event without rebuilding on every controller emission.
+class LiveBrowserOpenRequest {
+  const LiveBrowserOpenRequest({
+    required this.sessionId,
+    required this.seq,
+    this.url,
+    required this.takeControl,
+  });
+
+  /// Chat session the screen must attach to.
+  final String sessionId;
+
+  /// Optional first page to load (beats the hibernated lastUrl).
+  final String? url;
+
+  /// Whether the open also hands the wheel to the AI (mode agent).
+  final bool takeControl;
+
+  /// Monotonic sequence number: a newer request supersedes (and fails)
+  /// the waiter of an older one.
+  final int seq;
+}
+
+/// The pending (or last) programmatic open request — null when the
+/// shell has consumed it. A StateProvider (not controller state) so the
+/// shell's `ref.listen` fires exactly once per request.
+final liveBrowserOpenRequestProvider = StateProvider<LiveBrowserOpenRequest?>(
+  (ref) => null,
+);
+
 /// Immutable state of [LiveBrowserController].
 class LiveBrowserState {
   const LiveBrowserState({
@@ -27,6 +62,7 @@ class LiveBrowserState {
     this.attached = false,
     this.initialUrl = '',
     this.attachError = '',
+    this.requestedUrl = '',
   });
 
   /// Who drives: user (gate ON) or agent (gate open).
@@ -46,18 +82,26 @@ class LiveBrowserState {
   /// Non-empty when the attach failed; the screen renders the retry card.
   final String attachError;
 
+  /// v1.63.0 — the first page a programmatic open ([LiveBrowserController
+  /// .requestOpen]) asked the screen to load; beats the restored
+  /// [initialUrl] exactly once. Cleared by [LiveBrowserController.detach]
+  /// (a later manual reopen restores the hibernated page instead).
+  final String requestedUrl;
+
   LiveBrowserState copyWith({
     LiveBrowserMode? mode,
     String? sessionId,
     bool? attached,
     String? initialUrl,
     String? attachError,
+    String? requestedUrl,
   }) => LiveBrowserState(
     mode: mode ?? this.mode,
     sessionId: sessionId ?? this.sessionId,
     attached: attached ?? this.attached,
     initialUrl: initialUrl ?? this.initialUrl,
     attachError: attachError ?? this.attachError,
+    requestedUrl: requestedUrl ?? this.requestedUrl,
   );
 }
 
@@ -74,6 +118,14 @@ class LiveBrowserState {
 /// [ChatController.sendToSession]. Closing the screen detaches: the
 /// contextual engine captures + hibernates the live context (registry row
 /// kept), so the next open restores the last page.
+///
+/// v1.63.0 — the AI-controlled live browser: [requestOpen] lets the agent
+/// (the `browser_live_open` tool) open the screen FOR the user, take the
+/// wheel and pick the first page — emitting a [LiveBrowserOpenRequest]
+/// the HomeShell listener turns into a route push — while
+/// [describeForModel] / [controlForModel] back the `browser_live_status`
+/// / `browser_live_control` tools. di.dart adapts all three onto the
+/// UI-free [LiveBrowserBridge] the tool executor depends on.
 class LiveBrowserController extends Notifier<LiveBrowserState> {
   /// The visible WebView's controller, completed by the screen's
   /// [onWebViewCreated]. Recreated on every attach; handed to the engine
@@ -82,6 +134,23 @@ class LiveBrowserController extends Notifier<LiveBrowserState> {
 
   /// Guards against a concurrent duplicate attach (initState + retry).
   bool _attaching = false;
+
+  /// v1.63.0 — waiter of the in-flight programmatic open (the future
+  /// `requestOpen` hands to the bridge), if any.
+  Completer<LiveBrowserOpenOutcome>? _openCompleter;
+
+  /// v1.63.0 — the session the in-flight open waits for: an attach of a
+  /// DIFFERENT session (the user manually opened the browser from
+  /// another chat) must not resolve it.
+  String? _openRequestSessionId;
+
+  /// v1.63.0 — monotonic sequence of programmatic open requests.
+  int _openSeq = 0;
+
+  /// v1.63.0 — the mode before the in-flight open request flipped it,
+  /// restored when that request fails so a timed-out AI open does not
+  /// silently strand the next manual open in AI mode.
+  LiveBrowserMode? _modeBeforeOpenRequest;
 
   @override
   LiveBrowserState build() => const LiveBrowserState();
@@ -143,10 +212,25 @@ class LiveBrowserController extends Notifier<LiveBrowserState> {
             : '',
         attachError: '',
       );
+      // v1.63.0 — the screen the AI asked for is up and attached: the
+      // pending open waiter (if any) resolves with success.
+      _resolveOpenWaiter(
+        const LiveBrowserOpenOutcome(ok: true),
+        onlyForSession: sessionId,
+      );
     } catch (e) {
       state = state.copyWith(
         sessionId: sessionId,
         attachError: 'live browser attach failed: $e',
+      );
+      // v1.63.0 — a programmatic open that landed on a failed attach
+      // must resolve (failed) instead of waiting for its timeout.
+      _resolveOpenWaiter(
+        LiveBrowserOpenOutcome(
+          ok: false,
+          error: 'live browser attach failed: $e',
+        ),
+        onlyForSession: sessionId,
       );
     } finally {
       _attaching = false;
@@ -159,6 +243,184 @@ class LiveBrowserController extends Notifier<LiveBrowserState> {
   void setMode(LiveBrowserMode mode) {
     if (state.mode == mode) return;
     state = state.copyWith(mode: mode);
+  }
+
+  // -- v1.63.0: the AI-controlled live browser -------------------------------
+
+  /// `browser_live_open` — opens the visible Live Browser screen on the
+  /// user's device, attached to [sessionId], and (with [takeControl],
+  /// the default) hands the wheel to the AI so every subsequent browser
+  /// tool call with `context: "live"` acts on the page the user watches.
+  ///
+  /// Flow: while the screen is already attached to THIS session the open
+  /// is a no-push (it only re-applies control and reports [alreadyOpen]);
+  /// otherwise the request is emitted through
+  /// [liveBrowserOpenRequestProvider] for the HomeShell listener, which
+  /// pushes the route, and the returned future resolves when the screen
+  /// has attached (or honestly failed / timed out — the shell may be
+  /// missing, e.g. behind the lock gate, in a broken preview or under a
+  /// test harness). A newer request supersedes the older waiter.
+  Future<LiveBrowserOpenOutcome> requestOpen(
+    String sessionId, {
+    String? url,
+    bool takeControl = true,
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    if (sessionId.isEmpty) {
+      return const LiveBrowserOpenOutcome(
+        ok: false,
+        error: 'no chat session is bound to this call',
+      );
+    }
+    if (state.attached) {
+      if (state.sessionId == sessionId) {
+        if (takeControl) setMode(LiveBrowserMode.agent);
+        return const LiveBrowserOpenOutcome(ok: true, alreadyOpen: true);
+      }
+      return const LiveBrowserOpenOutcome(
+        ok: false,
+        error:
+            'the Live Browser is currently attached to another chat — '
+            'close its screen there first',
+      );
+    }
+    // A newer request supersedes the in-flight one before anything else.
+    _failOpenWaiter('superseded by a newer open request');
+    final String trimmedUrl = (url ?? '').trim();
+    final LiveBrowserMode modeBefore = state.mode;
+    state = state.copyWith(
+      requestedUrl: trimmedUrl,
+      mode: takeControl ? LiveBrowserMode.agent : state.mode,
+    );
+    _openCompleter = Completer<LiveBrowserOpenOutcome>();
+    _openRequestSessionId = sessionId;
+    _modeBeforeOpenRequest = modeBefore;
+    ref
+        .read(liveBrowserOpenRequestProvider.notifier)
+        .state = LiveBrowserOpenRequest(
+      sessionId: sessionId,
+      seq: ++_openSeq,
+      url: trimmedUrl.isEmpty ? null : trimmedUrl,
+      takeControl: takeControl,
+    );
+    try {
+      return await _openCompleter!.future.timeout(timeout);
+    } on TimeoutException {
+      _failOpenWaiter('open request timed out');
+      return const LiveBrowserOpenOutcome(
+        ok: false,
+        error:
+            'the Live Browser screen did not open in time (the app may be '
+            'locked or its UI unavailable) — continue with the headless '
+            'default context instead',
+      );
+    }
+  }
+
+  /// Resolves the pending open waiter with [outcome] and forgets it —
+  /// UNLESS [onlyForSession] names a session other than the one the
+  /// request waits for (an attach of a different chat must not resolve
+  /// it; the waiter then dies by timeout or by [detach]). A FAILED
+  /// open also restores the mode the request had flipped, so a
+  /// timed-out AI open does not silently strand the next manual open
+  /// in AI mode.
+  void _resolveOpenWaiter(
+    LiveBrowserOpenOutcome outcome, {
+    String? onlyForSession,
+  }) {
+    final Completer<LiveBrowserOpenOutcome>? completer = _openCompleter;
+    if (completer == null || completer.isCompleted) return;
+    if (onlyForSession != null &&
+        _openRequestSessionId != null &&
+        _openRequestSessionId != onlyForSession) {
+      return;
+    }
+    _openCompleter = null;
+    _openRequestSessionId = null;
+    final LiveBrowserMode? restore = _modeBeforeOpenRequest;
+    _modeBeforeOpenRequest = null;
+    if (!outcome.ok &&
+        restore != null &&
+        state.mode == LiveBrowserMode.agent &&
+        restore != LiveBrowserMode.agent) {
+      // The failed open had flipped the wheel to the AI — put it back so
+      // the next manual open keeps the user in the driver seat.
+      state = state.copyWith(mode: restore);
+    }
+    completer.complete(outcome);
+  }
+
+  /// Fails the pending open waiter with [reason] (superseded, closed
+  /// before attached, ...) and restores the pre-request mode.
+  void _failOpenWaiter(String reason) {
+    _resolveOpenWaiter(LiveBrowserOpenOutcome(ok: false, error: reason));
+  }
+
+  /// `browser_live_status` — the model-facing snapshot of the live
+  /// browser for [sessionId]: attached?, driver mode, owning session,
+  /// the live context's last URL (registry row / hibernation file) and
+  /// what a live operation would do right now.
+  Future<Map<String, dynamic>> describeForModel(String sessionId) async {
+    final Map<String, dynamic> out = <String, dynamic>{
+      'open': state.attached,
+      'session': state.sessionId,
+      'mode': state.attached
+          ? (state.mode == LiveBrowserMode.agent ? 'agent' : 'user')
+          : 'closed',
+    };
+    final dynamic raw = ref.read(browserAutomationProvider);
+    if (raw is ContextualBrowserAutomation) {
+      try {
+        final Map<String, dynamic>? info = await raw.contextInfo(
+          'live',
+          sessionId: sessionId,
+        );
+        if (info != null) {
+          out['last_url'] = info['lastUrl'] ?? '';
+          out['origin_count'] = info['originCount'] ?? 0;
+        }
+      } catch (_) {
+        // The live context was never created in this chat — no row.
+      }
+    }
+    out['hint'] = state.attached
+        ? (state.mode == LiveBrowserMode.agent
+              ? 'the AI drives the visible page — pass context: "live" to '
+                    'browser tools so the user watches'
+              : 'the user is driving — live agent operations are refused; '
+                    'call browser_live_control action:"take" to take the wheel')
+        : 'the screen is closed — operations on context "live" run '
+              'headless (invisible); call browser_live_open to show the '
+              'user';
+    return out;
+  }
+
+  /// `browser_live_control` — takes or releases the wheel over the
+  /// visible page. Model-facing English result map (the executor JSON-
+  /// encodes it for the LLM).
+  Future<Map<String, dynamic>> controlForModel(
+    String sessionId, {
+    required bool take,
+  }) async {
+    if (!state.attached || sessionId.isEmpty || state.sessionId != sessionId) {
+      return <String, dynamic>{
+        'ok': false,
+        'error': state.attached && state.sessionId != sessionId
+            ? 'the Live Browser is not attached to this chat session'
+            : 'the Live Browser screen is not open — call browser_live_open '
+                  'first',
+      };
+    }
+    setMode(take ? LiveBrowserMode.agent : LiveBrowserMode.user);
+    return <String, dynamic>{
+      'ok': true,
+      'mode': take ? 'agent' : 'user',
+      'hint': take
+          ? 'you drive the visible page — pass context: "live" to your '
+                'browser tools so the user watches'
+          : 'the user is back in control — live agent operations are '
+                'refused until you take the wheel again',
+    };
   }
 
   /// Completes the engine's controller seam with the real WebView
@@ -182,8 +444,13 @@ class LiveBrowserController extends Notifier<LiveBrowserState> {
   Future<void> detach(String currentUrl) async {
     if (!state.attached) return;
     final String? sessionId = state.sessionId;
-    // Claim synchronously (double-pop guard) BEFORE any await.
+    // Claim synchronously (double-pop guard) BEFORE any await. The fresh
+    // state also drops requestedUrl: a later manual reopen restores the
+    // hibernated page instead of re-running a stale AI open.
     state = LiveBrowserState(mode: state.mode);
+    // v1.63.0 — a programmatic open still waiting for its screen dies
+    // here (the route went away before the attach completed).
+    _failOpenWaiter('the live browser screen closed before the open completed');
     // No WebView was ever created (preview seam / failed creation): there
     // is nothing to capture from, so anything parked on the controller
     // seam — including the capture inside detachExternalContext — must

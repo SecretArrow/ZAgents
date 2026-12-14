@@ -13,7 +13,7 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
 ## ✨ Fitur
 
 - **Chat streaming** — jawaban model ditampilkan token demi token (SSE).
-- **Mode Agent** — model diberi 12 tools dan bekerja step-by-step:
+- **Mode Agent** — model diberi 40+ tools dan bekerja step-by-step:
   | Tool | Fungsi |
   |---|---|
   | `browser_navigate` | Buka URL di browser tersemat (headless WebView) |
@@ -22,6 +22,9 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
   | `browser_scroll` | Scroll halaman atas/bawah |
   | `browser_screenshot` | Capture halaman → tampil sebagai gambar di chat |
   | `browser_extract_text` | Ambil teks halaman untuk dianalisis |
+  | `browser_live_open` (v1.63.0) | AI membuka **Live Browser** di layar Anda + mengambil kemudi — seperti agent-browser yang bisa ditonton |
+  | `browser_live_status` (v1.63.0) | Laporan status Live Browser: layar terbuka?, siapa kemudi, URL terakhir |
+  | `browser_live_control` (v1.63.0) | AI ambil (`take`) / kembalikan (`release`) kemudi halaman yang terlihat |
   | `run_js` | Eksekusi JavaScript di konteks halaman |
   | `read_file` / `write_file` | Baca/tulis file di folder dokumen aplikasi |
   | `node_run` | Jalankan JavaScript di runtime tersemat (require/fs/fetch) |

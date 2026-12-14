@@ -125,6 +125,21 @@ class _LiveBrowserScreenState extends ConsumerState<LiveBrowserScreen> {
         );
       },
     );
+    // v1.63.0 — a programmatic open (browser_live_open) may name the
+    // first page: it beats the hibernated restore exactly once (the
+    // controller clears it on detach, so a later manual reopen restores
+    // the last page instead). Mirrors the same URL-bar sync as above.
+    ref.listen<String>(
+      liveBrowserProvider.select((LiveBrowserState s) => s.requestedUrl),
+      (String? previous, String next) {
+        if (next.isEmpty || next == previous) return;
+        _currentUrl = next;
+        _urlField.value = TextEditingValue(
+          text: next,
+          selection: const TextSelection.collapsed(offset: 0),
+        );
+      },
+    );
 
     return PopScope<void>(
       // Back/close run the detach FIRST (the capture inside
@@ -304,9 +319,10 @@ class _LiveBrowserScreenState extends ConsumerState<LiveBrowserScreen> {
     }
     return InAppWebView(
       key: const Key('live-browser-webview'),
-      initialUrlRequest: URLRequest(
-        url: WebUri(live.initialUrl.isEmpty ? 'about:blank' : live.initialUrl),
-      ),
+      // v1.63.0 — the AI-requested first page (browser_live_open's url
+      // argument) beats the hibernated restore; detach clears it, so
+      // only this first build ever sees it.
+      initialUrlRequest: URLRequest(url: WebUri(_firstLoadUrl(live))),
       initialSettings: WebViewAutomation.settingsFor(_ua!),
       // Same private-window hardening the headless engines apply: new
       // service-worker registrations are rejected at document start in
@@ -386,6 +402,14 @@ class _LiveBrowserScreenState extends ConsumerState<LiveBrowserScreen> {
         ],
       ),
     );
+  }
+
+  /// The WebView's first load (v1.63.0): the AI-requested first page
+  /// (browser_live_open's url argument) beats the hibernated restore;
+  /// neither present starts a fresh blank page.
+  String _firstLoadUrl(LiveBrowserState live) {
+    if (live.requestedUrl.isNotEmpty) return live.requestedUrl;
+    return live.initialUrl.isEmpty ? 'about:blank' : live.initialUrl;
   }
 
   void _onWebViewCreated(InAppWebViewController controller) {

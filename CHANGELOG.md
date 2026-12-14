@@ -4,6 +4,64 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.63.0 — the live browser the AI can drive on command: agent-browser on your screen
+
+The Live Browser existed since v1.54.0, but opening it was a manual ritual: the
+user had to find the composer icon, open the screen, and flip the mode switch
+before the agent could touch the visible page. This release hands the whole
+flow to the model — say "buka browser-nya dan tunjukkan" (typed or spoken, the
+v1.62 voice queue feeds it like any prompt) and the agent opens the visible
+screen itself, takes the wheel, browses while you watch, and hands the wheel
+back when done. It is the agent-browser experience, in-app and on-screen.
+
+- **`browser_live_open`** (`tool_defs.dart`, `live_browser_controller.dart`):
+  a new agent tool that opens the Live Browser screen ON the user's device —
+  attached to the calling chat, optionally loading a first `url` (it beats the
+  hibernated restore exactly once; the detach state-reset drops it, so a
+  later manual reopen restores the last page instead of replaying a stale AI
+  request) — and hands the wheel to the AI (`take_control`, default true). The
+  tool's future resolves only once the screen has actually attached, so the
+  model's next `browser_navigate` with `context: "live"` acts on the page the
+  user is watching instead of racing a hibernated headless slot. The
+  UI plumbing stays testable and layer-clean: the controller emits a
+  `LiveBrowserOpenRequest` through `liveBrowserOpenRequestProvider`, the
+  HomeShell `ref.listen` turns it into the route push, consumes it and shows a
+  localized "the AI opened the Live Browser" SnackBar (en/id/es). Failure
+  honesty everywhere: a shell that never reacts (lock gate, UI gone) times out
+  with "continue with the headless default context instead"; a failed attach
+  resolves the waiter instead of hanging; a newer request supersedes the older
+  waiter; an attach of a DIFFERENT session (the user manually opened another
+  chat's browser mid-request) never resolves the waiter; and a failed open
+  restores the pre-request mode so a timed-out open does not silently strand
+  the next manual open in AI mode.
+- **`browser_live_status`** — the model can now ask before it acts: open?,
+  driver (agent / user / closed), owning session, the live context's last URL
+  (registry row via the contextual engine) and a hint of what a live operation
+  would do right now (refused while the user drives → point at
+  `browser_live_control`; headless while the screen is closed → point at
+  `browser_live_open`).
+- **`browser_live_control`** — take or release the wheel over the visible
+  page. `take` re-arms the control gate for agent ops (the same flip as the
+  screen's mode switch, usable mid-browse when the user says "lanjutkan
+  kamu"); `release` hands driving back to the user, so the agent can finish a
+  visible session politely instead of holding the page hostage. Unknown
+  actions are rejected before the bridge is touched; a closed screen or a
+  different chat's screen answers with the honest pointer to
+  `browser_live_open`.
+- **Layer seam** (`live_browser_bridge.dart`, new): the executor-facing
+  `LiveBrowserBridge` is three function fields (open/status/control) in a
+  pure-Dart file — no Flutter, no Riverpod, no di import — so
+  `ToolExecutor` keeps its platform-free shape; di.dart adapts the controller
+  onto it, a null bridge degrades to "the live browser UI is unavailable in
+  this build", and the three tools sit behind the same Settings → automation
+  guard as every other browser tool.
+- **System prompt** (tool_defs.dart): a new live-browser guideline teaches
+  the model WHEN to open the screen (the user wants to watch), to pass
+  `context: "live"` to every browser tool afterwards, to stop retrying live
+  ops while the user drives and take the wheel instead, and that a closed
+  screen means context "live" runs headless. The README tool table gains the
+  three tools (and drops its fossil "12 tools" count).
+
 ## v1.62.0 — the voice call that keeps listening: prompt-queue multitasking and a never-deaf mic
 
 The call line stopped listening after the first utterance on many devices, and

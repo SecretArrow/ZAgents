@@ -890,6 +890,10 @@ abstract class AppStrings {
   String get liveBrowserAttachFailed;
   String get liveBrowserRetry;
 
+  /// v1.63.0 — SnackBar when the AGENT opens the Live Browser screen for
+  /// the user (browser_live_open).
+  String get liveBrowserOpenedByAgent;
+
   /// Localized refusals for the prompt bar, mapped from the chat
   /// controller's English sendToSession refusal reasons.
   String get liveBrowserRefusalBusy;
@@ -2961,6 +2965,9 @@ class AppStringsEn implements AppStrings {
       'Could not attach the live browser context.';
   @override
   String get liveBrowserRetry => 'Retry';
+  @override
+  String get liveBrowserOpenedByAgent =>
+      'The AI opened the Live Browser — watch it work on the page.';
   @override
   String get liveBrowserRefusalBusy =>
       'That chat is busy right now — try again in a moment.';
@@ -5119,6 +5126,9 @@ class AppStringsId implements AppStrings {
       'Gagal melampirkan konteks browser langsung.';
   @override
   String get liveBrowserRetry => 'Coba lagi';
+  @override
+  String get liveBrowserOpenedByAgent =>
+      'AI membuka Browser Langsung — lihat ia bekerja di halamannya.';
   @override
   String get liveBrowserRefusalBusy =>
       'Chat sedang sibuk — coba lagi sebentar lagi.';

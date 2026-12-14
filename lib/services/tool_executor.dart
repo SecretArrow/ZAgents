@@ -7,6 +7,7 @@ import 'browser_session_isolation.dart';
 import 'device_shell.dart';
 import 'file_system_service.dart';
 import 'js_runtime.dart';
+import 'live_browser_bridge.dart';
 import 'module_registry.dart';
 import 'module_runtime.dart';
 import 'npm_service.dart';
@@ -59,6 +60,7 @@ class ToolExecutor {
     this.skills,
     this.deviceStatus,
     this.bundledSkills,
+    this.liveBrowser,
   });
 
   final BrowserAutomation browser;
@@ -120,6 +122,12 @@ class ToolExecutor {
   /// the builtin path then reports "loader unavailable".
   final Future<Map<String, String>> Function()? bundledSkills;
 
+  /// v1.63.0 — the AI-controlled live browser seam behind
+  /// `browser_live_open` / `browser_live_status` / `browser_live_control`.
+  /// Nullable so legacy tests and UI-less builds keep working; the tools
+  /// then answer with an honest "unavailable" instead of crashing.
+  final LiveBrowserBridge? liveBrowser;
+
   /// Cached root-availability outcome (null = not probed yet).
   bool? _rootAvailable;
 
@@ -130,6 +138,9 @@ class ToolExecutor {
     'browser_scroll',
     'browser_screenshot',
     'browser_extract_text',
+    'browser_live_open',
+    'browser_live_status',
+    'browser_live_control',
     'run_js',
   };
 
@@ -158,6 +169,12 @@ class ToolExecutor {
           return await _browserContextList(sessionId);
         case 'browser_context_close':
           return await _browserContextClose(args, sessionId);
+        case 'browser_live_open':
+          return await _liveOpen(args, sessionId);
+        case 'browser_live_status':
+          return await _liveStatus(sessionId);
+        case 'browser_live_control':
+          return await _liveControl(args, sessionId);
         case 'browser_navigate':
           return await _navigate(args, sessionId, browserApi);
         case 'browser_click':
@@ -550,6 +567,110 @@ class ToolExecutor {
         displayText: 'no such context',
       );
     }
+  }
+
+  // -- v1.63.0: the AI-controlled live browser ------------------------------
+
+  /// Honest answer for the live-browser tools when this build carries no
+  /// UI bridge (legacy tests, UI-less setups).
+  ToolResult _liveBrowserUnavailable(String tool) => ToolResult(
+    ok: false,
+    llmOutput:
+        '$tool: the live browser UI is unavailable in this build '
+        '(no bridge is wired).',
+  );
+
+  /// `browser_live_open` — opens the visible Live Browser screen on the
+  /// user's device (optionally on [args.url]) and hands the wheel to the
+  /// agent, so subsequent browser tool calls with `context: "live"` act
+  /// on the page the user watches.
+  Future<ToolResult> _liveOpen(
+    Map<String, dynamic> args,
+    String? sessionId,
+  ) async {
+    final ToolResult? guard = _automationGuard('browser_live_open');
+    if (guard != null) return guard;
+    final LiveBrowserBridge? bridge = liveBrowser;
+    if (bridge == null) return _liveBrowserUnavailable('browser_live_open');
+    final String url = args['url']?.toString().trim() ?? '';
+    final bool takeControl = args['take_control'] is bool
+        ? args['take_control'] as bool
+        : true;
+    final LiveBrowserOpenOutcome outcome = await bridge.open(
+      sessionId ?? '',
+      url: url.isEmpty ? null : url,
+      takeControl: takeControl,
+    );
+    if (!outcome.ok) {
+      return ToolResult(
+        ok: false,
+        llmOutput: 'browser_live_open: ${outcome.error}',
+        displayText: 'live browser refused',
+      );
+    }
+    final String where = outcome.alreadyOpen
+        ? 'was already open — control re-applied'
+        : 'screen opened on the user\'s device';
+    return ToolResult(
+      ok: true,
+      llmOutput:
+          'Live browser $where (${takeControl ? 'mode: AI — you drive the '
+                    'visible page' : 'mode: You — the user drives'}).'
+          '${url.isEmpty ? '' : ' First page: $url.'} '
+          'Pass context: "live" to your browser tools so every action '
+          'appears on the user\'s screen; call browser_live_control with '
+          'action "release" when you are done driving.',
+      displayText: 'live browser opened',
+    );
+  }
+
+  /// `browser_live_status` — the model-facing live-browser snapshot
+  /// (attached?, driver mode, last URL, what a live op would do now).
+  Future<ToolResult> _liveStatus(String? sessionId) async {
+    final ToolResult? guard = _automationGuard('browser_live_status');
+    if (guard != null) return guard;
+    final LiveBrowserBridge? bridge = liveBrowser;
+    if (bridge == null) return _liveBrowserUnavailable('browser_live_status');
+    final Map<String, dynamic> status = await bridge.status(sessionId ?? '');
+    return ToolResult(
+      ok: true,
+      llmOutput: jsonEncode(status),
+      displayText: 'live browser: ${status['mode']}',
+    );
+  }
+
+  /// `browser_live_control` — takes (`action: "take"`) or releases
+  /// (`action: "release"`) the wheel over the visible Live Browser page.
+  Future<ToolResult> _liveControl(
+    Map<String, dynamic> args,
+    String? sessionId,
+  ) async {
+    final ToolResult? guard = _automationGuard('browser_live_control');
+    if (guard != null) return guard;
+    final LiveBrowserBridge? bridge = liveBrowser;
+    if (bridge == null) return _liveBrowserUnavailable('browser_live_control');
+    final String action = args['action']?.toString().trim().toLowerCase() ?? '';
+    if (action != 'take' && action != 'release') {
+      return ToolResult(
+        ok: false,
+        llmOutput:
+            'browser_live_control: unknown action "$action" — use '
+            '"take" (AI drives the visible page) or "release" (hand the '
+            'wheel back to the user).',
+      );
+    }
+    final Map<String, dynamic> result = await bridge.control(
+      sessionId ?? '',
+      take: action == 'take',
+    );
+    return ToolResult(
+      ok: result['ok'] == true,
+      llmOutput:
+          '${jsonEncode(result)}'
+          '${result['ok'] == true && action == 'take' ? ' — pass context: "live" to your browser tools so the user'
+                    ' watches your actions.' : ''}',
+      displayText: 'live browser: $action',
+    );
   }
 
   Future<ToolResult> _click(
