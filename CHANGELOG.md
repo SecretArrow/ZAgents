@@ -4,6 +4,27 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.65.1 — the release-gate lint fix for the control-mode constructor
+
+The v1.65.0 release gate failed on exactly one analyzer info: the new
+`_modeReader = modeReader` constructor assignment trips
+`prefer_initializing_formals` — the very lint the neighboring
+`_offloadIsolate` assignment already carries an `// ignore:` for, for
+the same reason (the parameter must stay publicly named while the field
+is private). The matching ignore + rationale comment is all this patch
+adds. (Same convention as v1.59.1 / v1.60.1 / v1.64.1: the v1.65.0 tag
+stays as-is; the clean head ships as 1.65.1.)
+
+One deliberate follow-up to the auto-fix bot's v1.65.0 commit is folded
+in: `dart fix` had rewritten the parameter to `this._modeReader`, but a
+PRIVATE named parameter cannot be passed from another library — di.dart,
+the tasks screen and the tests all construct with `modeReader:` — so
+that rewrite would have failed the very gate it was fixing. The explicit
+public parameter + assignment + ignore shape is restored (the comment at
+the constructor explains why, so a future auto-fix run does not "help"
+again); every other dart fix / dart format change from the bot's commit
+is kept verbatim.
+
 ## v1.65.0 — the OpenCode control mode: full VM control, or just another AI provider
 
 OpenCode Serve was all-or-nothing: the server-side agent always ran with

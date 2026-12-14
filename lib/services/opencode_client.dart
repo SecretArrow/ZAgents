@@ -582,12 +582,25 @@ class OpenCodeServeClient extends LlmClient {
   OpenCodeServeClient({
     http.Client? client,
     bool offloadIsolate = true,
-    this._modeReader,
+    OpenCodeControlMode Function()? modeReader,
   }) : _injected = client,
        // `offloadIsolate` cannot be an initializing formal: the parameter
        // stays publicly named while the field is private.
        // ignore: prefer_initializing_formals
        _offloadIsolate = offloadIsolate,
+       // v1.65.0 — the control-mode getter, re-read at every session
+       // create. Null (tests, side-call constructions) means the
+       // fullControl default — the pre-v1.65.0 behavior.
+       //
+       // NOT an initializing formal on purpose: dart fix rewrites this
+       // to `this._modeReader`, but a PRIVATE named parameter cannot be
+       // passed from another library (di.dart, the tasks screen and the
+       // tests all construct with modeReader:), so the public parameter
+       // plus this explicit assignment — with the same lint ignore the
+       // offloadIsolate line above carries — is the only shape that
+       // keeps the seam callable.
+       // ignore: prefer_initializing_formals
+       _modeReader = modeReader,
        super(client: client);
 
   /// Mirrors the base class's private injected-transport field so this
