@@ -227,7 +227,21 @@ void main() {
         const Offset(0, -250),
       );
     }
-    await tester.ensureVisible(find.byKey(const Key('provider-InferHub')));
+    // v1.64.1: longPress aims at the card's UNCLIPPED center, while
+    // tester.ensureVisible (alignment 0.0) stops scrolling the moment
+    // the card's leading edge enters the viewport — on the CI
+    // emulator's current font metrics the card ends up half-clipped
+    // at the bottom of the list, so the pressed center lands on the
+    // pager row below it ("Page 1 of 3" ate the long-press and the
+    // activate dialog never opened; the app code was unchanged from
+    // the green run hours earlier). alignment 0.5 scrolls the card to
+    // the MIDDLE of the viewport, so the pressed center always sits
+    // on the card's visible part whatever the day's metrics are.
+    await Scrollable.ensureVisible(
+      tester.element(find.byKey(const Key('provider-InferHub'))),
+      alignment: 0.5,
+      duration: const Duration(milliseconds: 100),
+    );
     await tester.pumpAndSettle();
     await tester.longPress(find.byKey(const Key('provider-InferHub')));
     await tester.pumpAndSettle();
