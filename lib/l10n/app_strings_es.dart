@@ -1932,9 +1932,6 @@ class AppStringsEs implements AppStrings {
   @override
   String get liveBrowserRetry => 'Reintentar';
   @override
-  String get liveBrowserOpenedByAgent =>
-      'La IA abrió el Navegador en vivo: mírala trabajar en la página.';
-  @override
   String get liveBrowserRefusalBusy =>
       'El chat está ocupado: inténtalo de nuevo en un momento.';
   @override

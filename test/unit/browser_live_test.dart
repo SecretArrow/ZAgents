@@ -602,19 +602,132 @@ void main() {
           ),
           h.manager.extractText(sessionId: 'chat-1', contextName: 'ghost'),
           h.manager.runJs('1', sessionId: 'chat-1', contextName: 'ghost'),
-          // Same name but a DIFFERENT chat: keys are per-session.
+          // A foreign name in a DIFFERENT chat: keys are per-session and
+          // 'ghost' auto-provisions nowhere.
           h.manager.click(
             selector: 'a',
             sessionId: 'chat-2',
-            contextName: 'live',
+            contextName: 'ghost',
           ),
           // Named routing without the owning session is rejected instead
-          // of leaking into the legacy slot.
+          // of leaking into the legacy slot ('live' included: without a
+          // session there is nothing to auto-provision FOR).
           h.manager.click(selector: 'a', contextName: 'live'),
         ]) {
           await expectLater(call, throwsArgumentError);
         }
         expect(h.shared.created, isEmpty, reason: 'no engine was booted');
+        h.manager.dispose();
+      },
+    );
+  });
+
+  group('live auto-provision (v1.64.0: the AI works in the live session '
+      'before the screen ever opened)', () {
+    test('the FIRST live op boots a headless engine and registers the '
+        'persistent live row the screen would later attach to', () async {
+      final _Harness h = _Harness(store);
+      // No attach, no createContext: the chat's 'live' row does not exist.
+      expect(
+        h.manager.contextRegistry.isRegistered('nctx:chat-1:live'),
+        isFalse,
+      );
+
+      final BrowserPageInfo page = await h.manager.navigate(
+        'https://agent-work.test/home',
+        sessionId: 'chat-1',
+        contextName: 'live',
+      );
+
+      expect(page.error, isNull);
+      // A HEADLESS engine booted for the live session (the screen is
+      // closed — the AI works invisibly).
+      expect(h.shared.created, hasLength(1));
+      expect(
+        h.engine(0).calls,
+        contains('navigate:https://agent-work.test/home'),
+      );
+      // The persistent row exists now, exactly the one the Live Browser
+      // screen would attach to, and carries the agent's current page.
+      expect(
+        h.manager.contextRegistry.isRegistered('nctx:chat-1:live'),
+        isTrue,
+      );
+      final Map<String, dynamic>? info = await h.manager.contextInfo(
+        'live',
+        sessionId: 'chat-1',
+      );
+      expect(info, isNotNull);
+      expect(info!['persistent'], isTrue);
+      expect(info['lastUrl'], 'https://agent-work.test/home');
+      h.manager.dispose();
+    });
+
+    test('a live op routes to the SAME headless engine on reuse (the '
+        'session persists across ops)', () async {
+      final _Harness h = _Harness(store);
+      await h.manager.navigate(
+        'https://a.test/',
+        sessionId: 'chat-1',
+        contextName: 'live',
+      );
+      final int before = h.shared.created.length;
+
+      await h.manager.click(
+        selector: 'a.next',
+        sessionId: 'chat-1',
+        contextName: 'live',
+      );
+
+      expect(h.shared.created, hasLength(before));
+      expect(h.engine(0).calls, contains('click:a.next'));
+      h.manager.dispose();
+    });
+
+    test('while chat-1\'s screen is attached, chat-2\'s live op runs on '
+        'chat-2\'s OWN headless engine — never on the visible one', () async {
+      final _Harness h = _Harness(store);
+      final _FakeEngine ext = h.externalEngine();
+      await h.manager.attachExternalContext(
+        name: 'live',
+        sessionId: 'chat-1',
+        engine: ext,
+      );
+
+      await h.manager.navigate(
+        'https://other-chat.test/',
+        sessionId: 'chat-2',
+        contextName: 'live',
+      );
+
+      // The visible engine (chat-1) never saw chat-2's work…
+      expect(ext.calls, isEmpty);
+      // …chat-2 auto-provisioned its own headless live session instead.
+      expect(h.shared.created, hasLength(1));
+      expect(h.engine(0).calls, contains('navigate:https://other-chat.test/'));
+      expect(
+        h.manager.contextRegistry.isRegistered('nctx:chat-2:live'),
+        isTrue,
+      );
+      h.manager.dispose();
+    });
+
+    test(
+      'the auto-provisioned row shows up in listContexts as persistent',
+      () async {
+        final _Harness h = _Harness(store);
+        await h.manager.navigate(
+          'https://a.test/',
+          sessionId: 'chat-1',
+          contextName: 'live',
+        );
+
+        final List<Map<String, dynamic>> rows = await h.manager.listContexts(
+          'chat-1',
+        );
+        expect(rows, isNotEmpty);
+        expect(rows.first['name'], 'live');
+        expect(rows.first['persistent'], isTrue);
         h.manager.dispose();
       },
     );

@@ -791,6 +791,13 @@ class _ContextSlot {
 /// the context headlessly — a fresh `_makeInner` engine restores the
 /// hibernation file, and a later attach wires the visible webview back
 /// in.
+///
+/// v1.64.0: operations targeting the name "live" AUTO-PROVISION the
+/// chat's live-session row (persistent) when it does not exist yet, so
+/// the agent can start driving the live session headless BEFORE the
+/// Live Browser screen has ever been opened — the screen the user
+/// opens later attaches to that very row and shows the AI's page.
+/// Unknown names other than "live" keep the honest ArgumentError.
 class ContextualBrowserAutomation implements BrowserAutomation {
   ContextualBrowserAutomation({
     required this._makeInner,
@@ -1372,6 +1379,13 @@ class ContextualBrowserAutomation implements BrowserAutomation {
   /// unknown, foreign or anonymous name is an ArgumentError instead of
   /// silently leaking into the chat's default slot). Returns null for an
   /// omitted/empty name so callers keep their default routing.
+  ///
+  /// v1.64.0 — "live" is the ONE exception: when the chat's live-session
+  /// row does not exist yet (the Live Browser screen was never opened
+  /// there), it is AUTO-PROVISIONED as a persistent context so the
+  /// agent's `context: "live"` operations start the headless live
+  /// session on first use. The row the screen later attaches to is the
+  /// very row created here.
   String? _namedSlotKey(String? contextName, String? sessionId) {
     if (contextName == null || contextName.isEmpty) return null;
     if (sessionId == null || sessionId.isEmpty) {
@@ -1381,9 +1395,31 @@ class ContextualBrowserAutomation implements BrowserAutomation {
     }
     final String key = BrowserContextRegistry.keyFor(sessionId, contextName);
     if (!contextRegistry.isRegistered(key)) {
-      throw ArgumentError('no such browser context: $contextName');
+      if (contextName != _liveContextName) {
+        throw ArgumentError('no such browser context: $contextName');
+      }
+      _provisionLiveContext(sessionId);
     }
     return key;
+  }
+
+  /// The named context of the Live Browser session — the row the
+  /// user-visible screen attaches to and the agent drives headless
+  /// (`context: "live"`) while the screen is closed.
+  static const String _liveContextName = 'live';
+
+  /// v1.64.0 — registers the chat's 'live' named context on first agent
+  /// use: persistent, exactly like [attachExternalContext] registers it,
+  /// so the session hibernates across evictions and app restarts and the
+  /// screen the user later opens attaches to this very row. Honors the
+  /// per-chat named-context cap (LRU eviction) like [createContext].
+  void _provisionLiveContext(String sessionId) {
+    _evictForCap(sessionId);
+    contextRegistry.register(
+      sessionId: sessionId,
+      name: _liveContextName,
+      persistent: true,
+    );
   }
 
   Future<BrowserAutomation> _ensureSharedInner() async {
@@ -1404,7 +1440,8 @@ class ContextualBrowserAutomation implements BrowserAutomation {
       // Named-context routing (task 2-c): the context must have been
       // created with [createContext] for THIS chat session, otherwise the
       // navigation is rejected instead of silently leaking into the
-      // chat's default slot.
+      // chat's default slot. v1.64.0: "live" auto-provisions its row on
+      // first use — the headless live session starts here.
       if (sessionId == null || sessionId.isEmpty) {
         throw ArgumentError(
           'navigating in a named browser context needs the chat sessionId',
@@ -1412,7 +1449,10 @@ class ContextualBrowserAutomation implements BrowserAutomation {
       }
       final String key = BrowserContextRegistry.keyFor(sessionId, contextName);
       if (!contextRegistry.isRegistered(key)) {
-        throw ArgumentError('no such browser context: $contextName');
+        if (contextName != _liveContextName) {
+          throw ArgumentError('no such browser context: $contextName');
+        }
+        _provisionLiveContext(sessionId);
       }
       return _run<BrowserPageInfo>(
         null,

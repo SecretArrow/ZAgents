@@ -13,13 +13,14 @@ import '../support/test_doubles.dart';
 /// because the bridge's members are function-typed FIELDS: a subclass
 /// cannot capture `this` in its super initializer list.
 class _ScriptedBridge {
-  _ScriptedBridge({this.openOutcome = const LiveBrowserOpenOutcome(ok: true)});
-
-  final List<(String, String?, bool)> openCalls = <(String, String?, bool)>[];
+  final List<String> markActiveCalls = <String>[];
   final List<String> statusCalls = <String>[];
   final List<(String, bool)> controlCalls = <(String, bool)>[];
 
-  LiveBrowserOpenOutcome openOutcome;
+  /// When set, markActive throws this — the operation must survive
+  /// (best-effort contract).
+  Object? markActiveFailure;
+
   Map<String, dynamic> statusReply = <String, dynamic>{
     'open': true,
     'mode': 'agent',
@@ -30,9 +31,9 @@ class _ScriptedBridge {
   };
 
   LiveBrowserBridge asBridge() => LiveBrowserBridge(
-    open: (String sessionId, {String? url, bool takeControl = true}) async {
-      openCalls.add((sessionId, url, takeControl));
-      return openOutcome;
+    markActive: (String sessionId) async {
+      markActiveCalls.add(sessionId);
+      if (markActiveFailure != null) throw markActiveFailure!;
     },
     status: (String sessionId) async {
       statusCalls.add(sessionId);
@@ -55,101 +56,15 @@ void main() {
     );
   }
 
-  group('browser_live_open', () {
-    test(
-      'ok: tells the model to drive context "live" and shows the url',
-      () async {
-        final _ScriptedBridge bridge = _ScriptedBridge();
-        final ToolResult result = await build(bridge).execute(
-          'browser_live_open',
-          <String, dynamic>{'url': 'https://example.com'},
-          sessionId: 'sess-1',
-        );
-
-        expect(result.ok, isTrue);
-        expect(result.llmOutput, contains('screen opened'));
-        expect(result.llmOutput, contains('context: "live"'));
-        expect(result.llmOutput, contains('https://example.com'));
-        expect(result.llmOutput, contains('release'));
-        expect(result.displayText, 'live browser opened');
-        expect(bridge.openCalls, <(String, String?, bool)>[
-          ('sess-1', 'https://example.com', true),
-        ]);
-      },
-    );
-
-    test('take_control=false is honored end to end', () async {
-      final _ScriptedBridge bridge = _ScriptedBridge();
-      await build(bridge).execute('browser_live_open', <String, dynamic>{
-        'take_control': false,
-      }, sessionId: 'sess-1');
-
-      expect(bridge.openCalls.single, ('sess-1', null, false));
-    });
-
-    test('already-open outcome is reported as control re-applied', () async {
-      final _ScriptedBridge bridge = _ScriptedBridge(
-        openOutcome: const LiveBrowserOpenOutcome(ok: true, alreadyOpen: true),
-      );
-      final ToolResult result = await build(
-        bridge,
-      ).execute('browser_live_open', <String, dynamic>{}, sessionId: 'sess-1');
-
-      expect(result.ok, isTrue);
-      expect(result.llmOutput, contains('already open'));
-    });
-
-    test('a refused open surfaces the honest reason', () async {
-      final _ScriptedBridge bridge = _ScriptedBridge(
-        openOutcome: const LiveBrowserOpenOutcome(
-          ok: false,
-          error: 'the shell never answered',
-        ),
-      );
-      final ToolResult result = await build(
-        bridge,
-      ).execute('browser_live_open', <String, dynamic>{}, sessionId: 'sess-1');
-
-      expect(result.ok, isFalse);
-      expect(result.llmOutput, contains('browser_live_open'));
-      expect(result.llmOutput, contains('the shell never answered'));
-    });
-
-    test(
-      'no bridge: the tool degrades to an honest unavailable error',
-      () async {
-        final ToolResult result = await build(null).execute(
-          'browser_live_open',
-          <String, dynamic>{},
-          sessionId: 'sess-1',
-        );
-
-        expect(result.ok, isFalse);
-        expect(result.llmOutput, contains('unavailable in this build'));
-      },
-    );
-
-    test('automation disabled: the same Settings guard as the other '
-        'browser tools', () async {
-      final _ScriptedBridge bridge = _ScriptedBridge();
-      final ToolResult result = await build(
-        bridge,
-        automation: false,
-      ).execute('browser_live_open', <String, dynamic>{}, sessionId: 'sess-1');
-
-      expect(result.ok, isFalse);
-      expect(result.llmOutput, 'Browser automation is disabled in Settings.');
-      expect(bridge.openCalls, isEmpty);
-    });
-  });
-
   group('browser_live_status', () {
     test('returns the bridge snapshot as JSON for the model', () async {
       final _ScriptedBridge bridge = _ScriptedBridge()
         ..statusReply = <String, dynamic>{
           'open': false,
-          'mode': 'closed',
-          'hint': 'call browser_live_open',
+          'screen': 'closed',
+          'mode': 'user',
+          'live_session': 'headless',
+          'hint': 'keep driving headless',
         };
       final ToolResult result = await build(bridge).execute(
         'browser_live_status',
@@ -161,42 +76,43 @@ void main() {
       final Map<String, dynamic> decoded =
           jsonDecode(result.llmOutput) as Map<String, dynamic>;
       expect(decoded['open'], isFalse);
-      expect(decoded['mode'], 'closed');
-      expect(decoded['hint'], 'call browser_live_open');
-      expect(result.displayText, 'live browser: closed');
+      expect(decoded['mode'], 'user');
+      expect(decoded['hint'], 'keep driving headless');
+      expect(result.displayText, 'live browser: user');
       expect(bridge.statusCalls, <String>['sess-1']);
     });
 
-    test(
-      'no bridge / automation disabled degrade like browser_live_open',
-      () async {
-        final ToolResult noBridge = await build(null).execute(
-          'browser_live_status',
-          <String, dynamic>{},
-          sessionId: 'sess-1',
-        );
-        expect(noBridge.ok, isFalse);
-        expect(noBridge.llmOutput, contains('unavailable in this build'));
+    test('no bridge / automation disabled degrade honestly', () async {
+      final ToolResult noBridge = await build(null).execute(
+        'browser_live_status',
+        <String, dynamic>{},
+        sessionId: 'sess-1',
+      );
+      expect(noBridge.ok, isFalse);
+      expect(noBridge.llmOutput, contains('unavailable in this build'));
 
-        final _ScriptedBridge bridge = _ScriptedBridge();
-        final ToolResult disabled = await build(
-          bridge,
-          automation: false,
-        ).execute('browser_live_status', <String, dynamic>{}, sessionId: 's');
-        expect(
-          disabled.llmOutput,
-          'Browser automation is disabled in Settings.',
-        );
-        expect(bridge.statusCalls, isEmpty);
-      },
-    );
+      final _ScriptedBridge bridge = _ScriptedBridge();
+      final ToolResult disabled = await build(
+        bridge,
+        automation: false,
+      ).execute('browser_live_status', <String, dynamic>{}, sessionId: 's');
+      expect(disabled.llmOutput, 'Browser automation is disabled in Settings.');
+      expect(bridge.statusCalls, isEmpty);
+    });
   });
 
   group('browser_live_control', () {
     test(
-      'take: flips the gate and reminds the model of context "live"',
+      'take: flips the gate (works with the screen closed too — the '
+      'bridge decides, the executor never requires an open screen)',
       () async {
-        final _ScriptedBridge bridge = _ScriptedBridge();
+        final _ScriptedBridge bridge = _ScriptedBridge()
+          ..controlReply = <String, dynamic>{
+            'ok': true,
+            'mode': 'agent',
+            'screen': 'closed',
+            'hint': 'you hold the wheel of the headless live session',
+          };
         final ToolResult result = await build(bridge).execute(
           'browser_live_control',
           <String, dynamic>{'action': 'take'},
@@ -205,12 +121,12 @@ void main() {
 
         expect(result.ok, isTrue);
         expect(result.llmOutput, contains('"mode":"agent"'));
-        expect(result.llmOutput, contains('context: "live"'));
+        expect(result.llmOutput, contains('headless'));
         expect(bridge.controlCalls, <(String, bool)>[('sess-1', true)]);
       },
     );
 
-    test('release: hands the wheel back without the live hint', () async {
+    test('release: hands the wheel back', () async {
       final _ScriptedBridge bridge = _ScriptedBridge()
         ..controlReply = <String, dynamic>{
           'ok': true,
@@ -225,7 +141,6 @@ void main() {
 
       expect(result.ok, isTrue);
       expect(result.llmOutput, contains('"mode":"user"'));
-      expect(result.llmOutput, isNot(contains('pass context')));
       expect(bridge.controlCalls, <(String, bool)>[('sess-1', false)]);
     });
 
@@ -251,7 +166,7 @@ void main() {
       final _ScriptedBridge bridge = _ScriptedBridge()
         ..controlReply = <String, dynamic>{
           'ok': false,
-          'error': 'the Live Browser screen is not open',
+          'error': 'the Live Browser is not attached to this chat session',
         };
       final ToolResult result = await build(bridge).execute(
         'browser_live_control',
@@ -260,7 +175,7 @@ void main() {
       );
 
       expect(result.ok, isFalse);
-      expect(result.llmOutput, contains('screen is not open'));
+      expect(result.llmOutput, contains('not attached to this chat'));
     });
 
     test('no bridge: honest unavailable error', () async {
@@ -273,28 +188,112 @@ void main() {
       expect(result.ok, isFalse);
       expect(result.llmOutput, contains('unavailable in this build'));
     });
+
+    test('automation disabled: the same Settings guard as the other '
+        'browser tools', () async {
+      final _ScriptedBridge bridge = _ScriptedBridge();
+      final ToolResult result = await build(bridge, automation: false).execute(
+        'browser_live_control',
+        <String, dynamic>{'action': 'take'},
+        sessionId: 'sess-1',
+      );
+
+      expect(result.ok, isFalse);
+      expect(result.llmOutput, 'Browser automation is disabled in Settings.');
+      expect(bridge.controlCalls, isEmpty);
+    });
+  });
+
+  group('the live-context activity hook (markActive)', () {
+    test('a browser tool with context "live" pings markActive with the '
+        'chat session BEFORE the operation runs', () async {
+      final _ScriptedBridge bridge = _ScriptedBridge();
+      await build(bridge).execute('browser_navigate', <String, dynamic>{
+        'url': 'https://example.com',
+        'context': 'live',
+      }, sessionId: 'sess-1');
+
+      expect(bridge.markActiveCalls, <String>['sess-1']);
+    });
+
+    test('run_js with context "live" pings too (every _browserTools '
+        'member honors the hook)', () async {
+      final _ScriptedBridge bridge = _ScriptedBridge();
+      await build(bridge).execute('run_js', <String, dynamic>{
+        'code': '1+1',
+        'context': 'live',
+      }, sessionId: 'sess-1');
+
+      expect(bridge.markActiveCalls, <String>['sess-1']);
+    });
+
+    test('browser tools WITHOUT a context never ping', () async {
+      final _ScriptedBridge bridge = _ScriptedBridge();
+      await build(bridge).execute('browser_navigate', <String, dynamic>{
+        'url': 'https://example.com',
+      }, sessionId: 'sess-1');
+      await build(bridge).execute(
+        'browser_live_status',
+        <String, dynamic>{},
+        sessionId: 'sess-1',
+      );
+
+      expect(bridge.markActiveCalls, isEmpty);
+    });
+
+    test('a named context other than "live" never pings', () async {
+      final _ScriptedBridge bridge = _ScriptedBridge();
+      await build(bridge).execute('browser_navigate', <String, dynamic>{
+        'url': 'https://example.com',
+        'context': 'work',
+      }, sessionId: 'sess-1');
+
+      expect(bridge.markActiveCalls, isEmpty);
+    });
+
+    test('no session id: nothing to ping for', () async {
+      final _ScriptedBridge bridge = _ScriptedBridge();
+      await build(bridge).execute('browser_navigate', <String, dynamic>{
+        'url': 'https://example.com',
+        'context': 'live',
+      });
+
+      expect(bridge.markActiveCalls, isEmpty);
+    });
+
+    test('a throwing bridge never blocks the operation (best-effort '
+        'contract)', () async {
+      final _ScriptedBridge bridge = _ScriptedBridge()
+        ..markActiveFailure = StateError('bridge exploded');
+      final ToolResult result = await build(bridge).execute(
+        'browser_navigate',
+        <String, dynamic>{'url': 'https://example.com', 'context': 'live'},
+        sessionId: 'sess-1',
+      );
+
+      // The single-engine automation cannot do named contexts — the
+      // honest degradation proves the operation itself ran (and was
+      // NOT swallowed by the throwing ping).
+      expect(result.ok, isFalse);
+      expect(result.llmOutput, contains('not supported'));
+      expect(bridge.markActiveCalls, <String>['sess-1']);
+    });
   });
 
   group('tool schemas', () {
-    test('the agent toolset carries the three live-browser tools with '
-        'their argument contracts', () {
+    test('the agent toolset carries the two live-browser tools, NOT the '
+        'removed browser_live_open', () {
       final Map<String, Map<String, dynamic>> byName =
           <String, Map<String, dynamic>>{
             for (final Map<String, dynamic> tool in buildAgentTools())
               (tool['function'] as Map<String, dynamic>)['name'].toString():
                   (tool['function'] as Map<String, dynamic>),
           };
-      expect(byName, contains('browser_live_open'));
+      // v1.64.0: the AI never opens the Live Browser screen for the
+      // user — the tool is gone.
+      expect(byName, isNot(contains('browser_live_open')));
       expect(byName, contains('browser_live_status'));
       expect(byName, contains('browser_live_control'));
-
-      final Map<String, dynamic> open =
-          byName['browser_live_open']!['parameters'] as Map<String, dynamic>;
-      expect(open['required'], isEmpty);
-      expect(
-        (open['properties'] as Map<String, dynamic>).keys,
-        containsAll(<String>['url', 'take_control']),
-      );
 
       final Map<String, dynamic> control =
           byName['browser_live_control']!['parameters'] as Map<String, dynamic>;
@@ -305,10 +304,20 @@ void main() {
         <String>['take', 'release'],
       );
 
-      // The system prompt teaches the model WHEN to open the live browser.
-      expect(agentSystemPrompt, contains('browser_live_open'));
+      // The system prompt teaches the model the live-session semantics.
+      expect(agentSystemPrompt, isNot(contains('browser_live_open')));
       expect(agentSystemPrompt, contains('browser_live_status'));
       expect(agentSystemPrompt, contains('browser_live_control'));
+      expect(agentSystemPrompt, contains('NEVER open that screen'));
+
+      // The navigate context parameter documents the "live" session.
+      final Map<String, dynamic> navigate =
+          byName['browser_navigate']!['parameters'] as Map<String, dynamic>;
+      expect(
+        ((navigate['properties'] as Map<String, dynamic>)['context']
+            as Map<String, dynamic>)['description'],
+        contains('"live"'),
+      );
     });
   });
 }

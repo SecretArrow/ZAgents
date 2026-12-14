@@ -122,10 +122,12 @@ class ToolExecutor {
   /// the builtin path then reports "loader unavailable".
   final Future<Map<String, String>> Function()? bundledSkills;
 
-  /// v1.63.0 — the AI-controlled live browser seam behind
-  /// `browser_live_open` / `browser_live_status` / `browser_live_control`.
-  /// Nullable so legacy tests and UI-less builds keep working; the tools
-  /// then answer with an honest "unavailable" instead of crashing.
+  /// v1.63.0 → v1.64.0 — the live-browser seam behind
+  /// `browser_live_status` / `browser_live_control` plus the
+  /// live-context activity hook ([LiveBrowserBridge.markActive]) that keeps
+  /// the wheel on the AI while it works headless. Nullable so legacy
+  /// tests and UI-less builds keep working; the tools then answer with
+  /// an honest "unavailable" instead of crashing.
   final LiveBrowserBridge? liveBrowser;
 
   /// Cached root-availability outcome (null = not probed yet).
@@ -138,7 +140,6 @@ class ToolExecutor {
     'browser_scroll',
     'browser_screenshot',
     'browser_extract_text',
-    'browser_live_open',
     'browser_live_status',
     'browser_live_control',
     'run_js',
@@ -159,6 +160,26 @@ class ToolExecutor {
         (browserContext == null || browserContext.isEmpty)
         ? browser
         : browser.withContext(browserContext);
+    // v1.64.0 — the AI works IN the live browser session, never opens it:
+    // an operation that targets the chat's 'live' named context keeps the
+    // wheel on the AI while the screen is closed, so the user opening the
+    // Live Browser lands on the page the agent is driving (and watches it
+    // work) instead of the control gate refusing it. Best-effort: a bridge
+    // that is absent, closed or throwing never blocks the operation, and
+    // the explicit You/AI switch on the open screen is never overridden.
+    if (_browserTools.contains(name) && liveBrowser != null) {
+      final String liveCtx = args['context']?.toString().trim() ?? '';
+      if (liveCtx == 'live') {
+        final String sid = sessionId ?? '';
+        if (sid.isNotEmpty) {
+          try {
+            await liveBrowser!.markActive(sid);
+          } catch (_) {
+            // Best-effort: the operation itself is what matters.
+          }
+        }
+      }
+    }
     try {
       switch (name) {
         case 'todo_write':
@@ -169,8 +190,6 @@ class ToolExecutor {
           return await _browserContextList(sessionId);
         case 'browser_context_close':
           return await _browserContextClose(args, sessionId);
-        case 'browser_live_open':
-          return await _liveOpen(args, sessionId);
         case 'browser_live_status':
           return await _liveStatus(sessionId);
         case 'browser_live_control':
@@ -569,7 +588,7 @@ class ToolExecutor {
     }
   }
 
-  // -- v1.63.0: the AI-controlled live browser ------------------------------
+  // -- v1.64.0: the AI works IN the live browser session -------------------
 
   /// Honest answer for the live-browser tools when this build carries no
   /// UI bridge (legacy tests, UI-less setups).
@@ -580,52 +599,9 @@ class ToolExecutor {
         '(no bridge is wired).',
   );
 
-  /// `browser_live_open` — opens the visible Live Browser screen on the
-  /// user's device (optionally on [args.url]) and hands the wheel to the
-  /// agent, so subsequent browser tool calls with `context: "live"` act
-  /// on the page the user watches.
-  Future<ToolResult> _liveOpen(
-    Map<String, dynamic> args,
-    String? sessionId,
-  ) async {
-    final ToolResult? guard = _automationGuard('browser_live_open');
-    if (guard != null) return guard;
-    final LiveBrowserBridge? bridge = liveBrowser;
-    if (bridge == null) return _liveBrowserUnavailable('browser_live_open');
-    final String url = args['url']?.toString().trim() ?? '';
-    final bool takeControl = args['take_control'] is bool
-        ? args['take_control'] as bool
-        : true;
-    final LiveBrowserOpenOutcome outcome = await bridge.open(
-      sessionId ?? '',
-      url: url.isEmpty ? null : url,
-      takeControl: takeControl,
-    );
-    if (!outcome.ok) {
-      return ToolResult(
-        ok: false,
-        llmOutput: 'browser_live_open: ${outcome.error}',
-        displayText: 'live browser refused',
-      );
-    }
-    final String where = outcome.alreadyOpen
-        ? 'was already open — control re-applied'
-        : 'screen opened on the user\'s device';
-    return ToolResult(
-      ok: true,
-      llmOutput:
-          'Live browser $where (${takeControl ? 'mode: AI — you drive the '
-                    'visible page' : 'mode: You — the user drives'}).'
-          '${url.isEmpty ? '' : ' First page: $url.'} '
-          'Pass context: "live" to your browser tools so every action '
-          'appears on the user\'s screen; call browser_live_control with '
-          'action "release" when you are done driving.',
-      displayText: 'live browser opened',
-    );
-  }
-
   /// `browser_live_status` — the model-facing live-browser snapshot
-  /// (attached?, driver mode, last URL, what a live op would do now).
+  /// (screen open?, wheel, headless session, last URL, what a live op
+  /// would do now).
   Future<ToolResult> _liveStatus(String? sessionId) async {
     final ToolResult? guard = _automationGuard('browser_live_status');
     if (guard != null) return guard;
@@ -640,7 +616,9 @@ class ToolExecutor {
   }
 
   /// `browser_live_control` — takes (`action: "take"`) or releases
-  /// (`action: "release"`) the wheel over the visible Live Browser page.
+  /// (`action: "release"`) the wheel over the live browser session.
+  /// Works with the screen closed too: the wheel decides who drives the
+  /// page the user sees when THEY open the Live Browser.
   Future<ToolResult> _liveControl(
     Map<String, dynamic> args,
     String? sessionId,
@@ -655,7 +633,7 @@ class ToolExecutor {
         ok: false,
         llmOutput:
             'browser_live_control: unknown action "$action" — use '
-            '"take" (AI drives the visible page) or "release" (hand the '
+            '"take" (you drive the live session) or "release" (hand the '
             'wheel back to the user).',
       );
     }
@@ -665,10 +643,7 @@ class ToolExecutor {
     );
     return ToolResult(
       ok: result['ok'] == true,
-      llmOutput:
-          '${jsonEncode(result)}'
-          '${result['ok'] == true && action == 'take' ? ' — pass context: "live" to your browser tools so the user'
-                    ' watches your actions.' : ''}',
+      llmOutput: jsonEncode(result),
       displayText: 'live browser: $action',
     );
   }

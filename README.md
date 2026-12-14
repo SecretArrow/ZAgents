@@ -22,9 +22,8 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
   | `browser_scroll` | Scroll halaman atas/bawah |
   | `browser_screenshot` | Capture halaman → tampil sebagai gambar di chat |
   | `browser_extract_text` | Ambil teks halaman untuk dianalisis |
-  | `browser_live_open` (v1.63.0) | AI membuka **Live Browser** di layar Anda + mengambil kemudi — seperti agent-browser yang bisa ditonton |
-  | `browser_live_status` (v1.63.0) | Laporan status Live Browser: layar terbuka?, siapa kemudi, URL terakhir |
-  | `browser_live_control` (v1.63.0) | AI ambil (`take`) / kembalikan (`release`) kemudi halaman yang terlihat |
+  | `browser_live_status` (v1.64.0) | Laporan sesi Live Browser: layar terbuka?, siapa kemudi, sesi headless ada?, URL terakhir |
+  | `browser_live_control` (v1.64.0) | AI ambil (`take`) / kembalikan (`release`) kemudi sesi live — bekerja walau layar tertutup; user membuka layar dan menonton AI bekerja |
   | `run_js` | Eksekusi JavaScript di konteks halaman |
   | `read_file` / `write_file` | Baca/tulis file di folder dokumen aplikasi |
   | `node_run` | Jalankan JavaScript di runtime tersemat (require/fs/fetch) |

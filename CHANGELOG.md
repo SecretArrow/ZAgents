@@ -4,6 +4,63 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.64.0 — the AI works IN the live browser, never opens it
+
+v1.63.0 let the agent push the Live Browser screen open itself
+(`browser_live_open`). The verdict came back loud and clear: the user does not
+want the AI opening screens on their device — they want the agent to OPERATE
+the live browser session in the background, and to see it at work exactly when
+THEY choose to open the browser. This release inverts the flow: the AI drives
+the very session the Live Browser screen shows — headless and invisible until
+the user opens the screen, live on the visible page the moment they do.
+
+- **Auto-provisioned live session** (`browser_session_isolation.dart`): an
+  operation targeting the named context `"live"` no longer requires that the
+  Live Browser screen was opened first. When the chat's `nctx:<sid>:live` row
+  does not exist yet, `_namedSlotKey` / `_navigate` create it on the spot —
+  persistent, cap-aware, exactly the row `attachExternalContext` would
+  register — so the very first `browser_navigate` with `context: "live"`
+  starts the headless live session (cookies + storage hibernate/revive with
+  it, across evictions and app restarts). Unknown names other than `"live"`
+  keep the honest ArgumentError.
+- **The wheel follows the work** (`markAgentActivity`): every browser tool
+  call with `context: "live"` now pings the UI side through the bridge. While
+  the screen is CLOSED the ping flips the wheel to the AI — headless work IS
+  driving — so when the user opens the Live Browser they land on the page the
+  agent is already driving and simply watch it work (the prompt bar shows,
+  the gate stays open). While the screen is OPEN the ping is a no-op: the
+  user's explicit You/AI switch (or `browser_live_control`) governs, and the
+  gate keeps protecting a user who is manually browsing. Best-effort by
+  contract: a missing/throwing bridge never blocks the operation itself.
+- **`browser_live_open` REMOVED** (`tool_defs.dart`, `tool_executor.dart`,
+  `live_browser_controller.dart`, `live_browser_bridge.dart`, `di.dart`,
+  `home_shell.dart`, `browser_screen.dart`, l10n): the AI can no longer open
+  any screen for the user. Gone with it: the `LiveBrowserOpenRequest`
+  provider, the HomeShell push listener, the open-waiter machinery
+  (supersede/timeout/mode-restore), the `requestedUrl` first-load override
+  (the screen now restores the live session's actual last page) and the
+  "the AI opened the Live Browser" SnackBar (en/id/es).
+- **`browser_live_status` reworked**: the snapshot now describes the SESSION,
+  not just the screen — `screen` (open / open in another chat / closed),
+  `mode` (the wheel, honest even while closed because it decides what the
+  user sees when they open), `session` (owner), `live_session`
+  (`visible` / `headless` / `none`), `last_url` + `origin_count` from the
+  chat's live row, and a situation-aware `hint` (driving the visible page /
+  refused while the user drives / headless keep-going / how to start the
+  first session).
+- **`browser_live_control` reworked**: `take` / `release` now work with the
+  screen closed too — `take` holds the wheel of the headless live session
+  (the user opening the screen then watches the AI work), `release` hands it
+  back (the user drives the moment they open; the agent's live ops on the
+  visible page are refused until it takes the wheel again). A screen
+  attached to a different chat is still honestly refused; an empty session
+  id still is.
+- **System prompt** (tool_defs.dart): the live-browser guideline now teaches
+  the model that `context: "live"` IS the live browser experience — headless
+  until the user opens the screen, never open (nor claim to be able to open)
+  any screen for the user, wheel semantics above, `browser_live_status` to
+  report. Every browser tool's `context` parameter documents `"live"`.
+
 ## v1.63.0 — the live browser the AI can drive on command: agent-browser on your screen
 
 The Live Browser existed since v1.54.0, but opening it was a manual ritual: the

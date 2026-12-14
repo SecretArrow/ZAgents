@@ -106,59 +106,10 @@ void main() {
     return c;
   }
 
-  group('requestOpen (the browser_live_open tool path)', () {
-    test('emits an open request for the shell, takes the wheel and waits '
-        'for the attach', () async {
-      final _RecordingContextualAutomation automation =
-          _RecordingContextualAutomation(tempDir)
-            ..info = <String, dynamic>{
-              'name': 'live',
-              'persistent': true,
-              'lastUrl': 'https://old.example.com',
-              'lastUsedAt': '',
-              'originCount': 0,
-            };
-      final ProviderContainer c = container(automation);
-      final LiveBrowserController controller = c.read(
-        liveBrowserProvider.notifier,
-      );
-
-      final Future<LiveBrowserOpenOutcome> pending = controller.requestOpen(
-        'sess-1',
-        url: 'https://target.example.com',
-      );
-      // Before the shell reacts, the request is visible for its listener
-      // and the wheel already flipped to the AI.
-      final LiveBrowserOpenRequest? request = c.read(
-        liveBrowserOpenRequestProvider,
-      );
-      expect(request, isNotNull);
-      expect(request!.sessionId, 'sess-1');
-      expect(request.seq, 1);
-      expect(request.url, 'https://target.example.com');
-      expect(request.takeControl, isTrue);
-      expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.agent);
-      expect(
-        c.read(liveBrowserProvider).requestedUrl,
-        'https://target.example.com',
-      );
-
-      // The shell pushed the route: the screen attaches — the waiter
-      // must resolve exactly now, with the requested first page carried.
-      await controller.attach('sess-1');
-      final LiveBrowserOpenOutcome outcome = await pending;
-      expect(outcome.ok, isTrue);
-      expect(outcome.alreadyOpen, isFalse);
-      // Attach keeps the AI-requested URL (the screen's first load) and
-      // the hibernated restore for a later reopen.
-      final LiveBrowserState state = c.read(liveBrowserProvider);
-      expect(state.attached, isTrue);
-      expect(state.requestedUrl, 'https://target.example.com');
-      expect(state.initialUrl, 'https://old.example.com');
-    });
-
+  group('markAgentActivity (the live-context activity hook)', () {
     test(
-      'take_control=false opens the screen but keeps the user driving',
+      'while the screen is closed: hands the wheel to the AI so the '
+      'user opening the browser lands on the page the agent drives',
       () async {
         final _RecordingContextualAutomation automation =
             _RecordingContextualAutomation(tempDir);
@@ -167,179 +118,97 @@ void main() {
           liveBrowserProvider.notifier,
         );
 
-        final Future<LiveBrowserOpenOutcome> pending = controller.requestOpen(
-          'sess-1',
-          takeControl: false,
-        );
         expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.user);
-        expect(c.read(liveBrowserOpenRequestProvider)!.takeControl, isFalse);
-        await controller.attach('sess-1');
-        final LiveBrowserOpenOutcome outcome = await pending;
-        expect(outcome.ok, isTrue);
-        expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.user);
+        controller.markAgentActivity();
+        expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.agent);
+        expect(c.read(liveBrowserProvider).attached, isFalse);
       },
     );
 
-    test('a screen already attached to THIS session: no push, control '
-        're-applied, alreadyOpen', () async {
+    test('is a no-op when the AI already holds the wheel', () async {
       final _RecordingContextualAutomation automation =
           _RecordingContextualAutomation(tempDir);
       final ProviderContainer c = container(automation);
       final LiveBrowserController controller = c.read(
         liveBrowserProvider.notifier,
       );
-      await controller.attach('sess-1');
-
-      final LiveBrowserOpenOutcome outcome = await controller.requestOpen(
-        'sess-1',
-      );
-
-      expect(outcome.ok, isTrue);
-      expect(outcome.alreadyOpen, isTrue);
-      expect(c.read(liveBrowserOpenRequestProvider), isNull);
-      expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.agent);
-    });
-
-    test('a screen attached to ANOTHER chat is refused with an honest '
-        'error', () async {
-      final _RecordingContextualAutomation automation =
-          _RecordingContextualAutomation(tempDir);
-      final ProviderContainer c = container(automation);
-      final LiveBrowserController controller = c.read(
-        liveBrowserProvider.notifier,
-      );
-      await controller.attach('sess-1');
       controller.setMode(LiveBrowserMode.agent);
 
-      final LiveBrowserOpenOutcome outcome = await controller.requestOpen(
-        'sess-2',
-      );
+      controller.markAgentActivity();
 
-      expect(outcome.ok, isFalse);
-      expect(outcome.error, contains('another chat'));
-    });
-
-    test('an empty session id never emits a request', () async {
-      final _RecordingContextualAutomation automation =
-          _RecordingContextualAutomation(tempDir);
-      final ProviderContainer c = container(automation);
-      final LiveBrowserController controller = c.read(
-        liveBrowserProvider.notifier,
-      );
-
-      final LiveBrowserOpenOutcome outcome = await controller.requestOpen('');
-
-      expect(outcome.ok, isFalse);
-      expect(outcome.error, contains('no chat session'));
-      expect(c.read(liveBrowserOpenRequestProvider), isNull);
-    });
-
-    test('a failed attach resolves the waiter with the failure (never a '
-        'hang) and restores the user mode', () async {
-      final _RecordingContextualAutomation automation =
-          _RecordingContextualAutomation(tempDir)
-            ..attachFailure = StateError('engine unavailable');
-      final ProviderContainer c = container(automation);
-      final LiveBrowserController controller = c.read(
-        liveBrowserProvider.notifier,
-      );
-
-      final Future<LiveBrowserOpenOutcome> pending = controller.requestOpen(
-        'sess-1',
-      );
       expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.agent);
-      await controller.attach('sess-1');
-      final LiveBrowserOpenOutcome outcome = await pending;
-      expect(outcome.ok, isFalse);
-      expect(outcome.error, contains('live browser attach failed'));
-      // The failed open had flipped the wheel to the AI — put it back.
-      expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.user);
     });
 
-    test('a shell that never reacts times out honestly and restores the '
-        'user mode', () async {
+    test('never overrides the explicit switch while the screen is open '
+        '(a user who is manually browsing keeps the gate)', () async {
       final _RecordingContextualAutomation automation =
           _RecordingContextualAutomation(tempDir);
       final ProviderContainer c = container(automation);
       final LiveBrowserController controller = c.read(
         liveBrowserProvider.notifier,
       );
+      await controller.attach('sess-1');
+      // The user flipped to You and is browsing manually.
+      expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.user);
 
-      final LiveBrowserOpenOutcome outcome = await controller.requestOpen(
-        'sess-1',
-        timeout: const Duration(milliseconds: 30),
-      );
+      controller.markAgentActivity();
 
-      expect(outcome.ok, isFalse);
-      expect(outcome.error, contains('did not open in time'));
       expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.user);
     });
 
-    test(
-      'an attach of a DIFFERENT session must not resolve the waiter',
-      () async {
-        final _RecordingContextualAutomation automation =
-            _RecordingContextualAutomation(tempDir);
-        final ProviderContainer c = container(automation);
-        final LiveBrowserController controller = c.read(
-          liveBrowserProvider.notifier,
-        );
-
-        final Future<LiveBrowserOpenOutcome> pending = controller.requestOpen(
-          'sess-1',
-          timeout: const Duration(milliseconds: 200),
-        );
-        // The user manually opened the browser from ANOTHER chat before
-        // the shell could react: that attach must leave the waiter waiting.
-        await controller.attach('sess-2');
-        final LiveBrowserOpenOutcome outcome = await pending;
-        expect(outcome.ok, isFalse);
-        expect(outcome.error, contains('did not open in time'));
-      },
-    );
-
-    test('detach clears the AI-requested first page (a later manual '
-        'reopen restores the hibernated one)', () async {
+    test('detach keeps the wheel: an agent-driven session survives the '
+        'screen close, so a reopen spectates instead of refusing', () async {
       final _RecordingContextualAutomation automation =
-          _RecordingContextualAutomation(tempDir)
-            ..info = <String, dynamic>{
-              'name': 'live',
-              'persistent': true,
-              'lastUrl': 'https://hibernated.example.com',
-              'lastUsedAt': '',
-              'originCount': 0,
-            };
+          _RecordingContextualAutomation(tempDir);
       final ProviderContainer c = container(automation);
       final LiveBrowserController controller = c.read(
         liveBrowserProvider.notifier,
       );
+      controller.markAgentActivity(); // headless agent work
+      await controller.attach('sess-1'); // the user opens the screen
+      expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.agent);
 
-      final Future<LiveBrowserOpenOutcome> pending = controller.requestOpen(
-        'sess-1',
-        url: 'https://target.example.com',
-      );
-      await controller.attach('sess-1');
-      final LiveBrowserOpenOutcome outcome = await pending;
-      expect(outcome.ok, isTrue);
-      expect(
-        c.read(liveBrowserProvider).requestedUrl,
-        'https://target.example.com',
-      );
-
-      await controller.detach('https://target.example.com/x');
+      await controller.detach('https://working.example.com');
 
       final LiveBrowserState state = c.read(liveBrowserProvider);
       expect(state.attached, isFalse);
-      expect(state.requestedUrl, isEmpty);
-      // The mode survives the close; the request does not.
       expect(state.mode, LiveBrowserMode.agent);
     });
   });
 
   group('describeForModel (the browser_live_status tool path)', () {
-    test('closed: honest closed state + headless hint', () async {
+    test(
+      'closed + no live session yet: honest none state + how to start',
+      () async {
+        final _RecordingContextualAutomation automation =
+            _RecordingContextualAutomation(tempDir);
+        final ProviderContainer c = container(automation);
+
+        final Map<String, dynamic> status = await c
+            .read(liveBrowserProvider.notifier)
+            .describeForModel('sess-1');
+
+        expect(status['open'], isFalse);
+        expect(status['screen'], 'closed');
+        expect(status['mode'], 'user');
+        expect(status['live_session'], 'none');
+        expect(status['session'], isNull);
+        expect(status['hint'], contains('no live session yet'));
+        expect(status['hint'], contains('context: "live"'));
+      },
+    );
+
+    test('closed + headless live session: the row exists and the hint says '
+        'the user can watch any time', () async {
       final _RecordingContextualAutomation automation =
           _RecordingContextualAutomation(tempDir);
+      // The headless live session the agent drove: a real registry row.
+      automation.contextRegistry.register(
+        sessionId: 'sess-1',
+        name: 'live',
+        persistent: true,
+        lastUrl: 'https://agent-work.example.com',
+      );
       final ProviderContainer c = container(automation);
 
       final Map<String, dynamic> status = await c
@@ -347,9 +216,11 @@ void main() {
           .describeForModel('sess-1');
 
       expect(status['open'], isFalse);
-      expect(status['mode'], 'closed');
-      expect(status['hint'], contains('browser_live_open'));
+      expect(status['screen'], 'closed');
+      expect(status['live_session'], 'headless');
+      expect(status['last_url'], 'https://agent-work.example.com');
       expect(status['hint'], contains('headless'));
+      expect(status['hint'], contains('watch'));
     });
 
     test('attached + agent mode: open, driver agent, live hint', () async {
@@ -361,14 +232,25 @@ void main() {
       );
       await controller.attach('sess-1');
       controller.setMode(LiveBrowserMode.agent);
+      // The REAL attachExternalContext registers the chat's live row;
+      // the recording double overrides attach, so mirror that here.
+      automation.contextRegistry.register(
+        sessionId: 'sess-1',
+        name: 'live',
+        persistent: true,
+        lastUrl: 'https://driving.example.com',
+      );
 
       final Map<String, dynamic> status = await controller.describeForModel(
         'sess-1',
       );
 
       expect(status['open'], isTrue);
+      expect(status['screen'], 'open');
       expect(status['mode'], 'agent');
       expect(status['session'], 'sess-1');
+      expect(status['live_session'], 'visible');
+      expect(status['last_url'], 'https://driving.example.com');
       expect(status['hint'], contains('context: "live"'));
     });
 
@@ -393,6 +275,40 @@ void main() {
         expect(status['hint'], contains('browser_live_control'));
       },
     );
+
+    test('a screen attached to ANOTHER chat: honest foreign-screen state '
+        'while THIS chat keeps its own headless session', () async {
+      final _RecordingContextualAutomation automation =
+          _RecordingContextualAutomation(tempDir);
+      automation.contextRegistry.register(
+        sessionId: 'sess-2',
+        name: 'live',
+        persistent: true,
+        lastUrl: 'https://other.example.com',
+      );
+      final ProviderContainer c = container(automation);
+      final LiveBrowserController controller = c.read(
+        liveBrowserProvider.notifier,
+      );
+      await controller.attach('sess-1');
+      controller.setMode(LiveBrowserMode.agent);
+
+      final Map<String, dynamic> status = await controller.describeForModel(
+        'sess-1',
+      );
+
+      expect(status['open'], isTrue);
+      expect(status['screen'], 'open');
+      expect(status['session'], 'sess-1');
+      expect(status['hint'], contains('context: "live"'));
+
+      final Map<String, dynamic> foreign = await controller.describeForModel(
+        'sess-2',
+      );
+      expect(foreign['screen'], 'open in another chat');
+      expect(foreign['live_session'], 'headless');
+      expect(foreign['hint'], contains('ANOTHER chat'));
+    });
 
     test(
       'the live context row enriches the snapshot with its last URL',
@@ -420,6 +336,49 @@ void main() {
 
   group('controlForModel (the browser_live_control tool path)', () {
     test(
+      'take with the screen closed: holds the wheel of the headless live '
+      'session so the user opening the browser watches the AI work',
+      () async {
+        final _RecordingContextualAutomation automation =
+            _RecordingContextualAutomation(tempDir);
+        final ProviderContainer c = container(automation);
+
+        final Map<String, dynamic> result = await c
+            .read(liveBrowserProvider.notifier)
+            .controlForModel('sess-1', take: true);
+
+        expect(result['ok'], isTrue);
+        expect(result['mode'], 'agent');
+        expect(result['screen'], 'closed');
+        expect(result['hint'], contains('headless'));
+        expect(result['hint'], contains('watch'));
+        expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.agent);
+      },
+    );
+
+    test('release with the screen closed: the user drives the moment they '
+        'open the screen', () async {
+      final _RecordingContextualAutomation automation =
+          _RecordingContextualAutomation(tempDir);
+      final ProviderContainer c = container(automation);
+      final LiveBrowserController controller = c.read(
+        liveBrowserProvider.notifier,
+      );
+      controller.setMode(LiveBrowserMode.agent);
+
+      final Map<String, dynamic> result = await controller.controlForModel(
+        'sess-1',
+        take: false,
+      );
+
+      expect(result['ok'], isTrue);
+      expect(result['mode'], 'user');
+      expect(result['screen'], 'closed');
+      expect(result['hint'], contains('THEY drive'));
+      expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.user);
+    });
+
+    test(
       'take: flips the gate open for agent ops on the visible page',
       () async {
         final _RecordingContextualAutomation automation =
@@ -437,6 +396,7 @@ void main() {
 
         expect(result['ok'], isTrue);
         expect(result['mode'], 'agent');
+        expect(result['screen'], 'open');
         expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.agent);
       },
     );
@@ -461,23 +421,7 @@ void main() {
       expect(c.read(liveBrowserProvider).mode, LiveBrowserMode.user);
     });
 
-    test(
-      'a closed screen is refused with the browser_live_open pointer',
-      () async {
-        final _RecordingContextualAutomation automation =
-            _RecordingContextualAutomation(tempDir);
-        final ProviderContainer c = container(automation);
-
-        final Map<String, dynamic> result = await c
-            .read(liveBrowserProvider.notifier)
-            .controlForModel('sess-1', take: true);
-
-        expect(result['ok'], isFalse);
-        expect(result['error'], contains('browser_live_open'));
-      },
-    );
-
-    test('another chat session is refused', () async {
+    test('another chat session is refused while its screen is open', () async {
       final _RecordingContextualAutomation automation =
           _RecordingContextualAutomation(tempDir);
       final ProviderContainer c = container(automation);
@@ -494,31 +438,45 @@ void main() {
       expect(result['ok'], isFalse);
       expect(result['error'], contains('not attached to this chat'));
     });
+
+    test('an empty session id is refused', () async {
+      final _RecordingContextualAutomation automation =
+          _RecordingContextualAutomation(tempDir);
+      final ProviderContainer c = container(automation);
+
+      final Map<String, dynamic> result = await c
+          .read(liveBrowserProvider.notifier)
+          .controlForModel('', take: true);
+
+      expect(result['ok'], isFalse);
+      expect(result['error'], contains('no chat session'));
+    });
   });
 
   group('the LiveBrowserBridge di adapter contract', () {
     test('the bridge signatures match the controller API (compile-level '
-        'pin: di wires open/status/control onto the controller)', () {
+        'pin: di wires markActive/status/control onto the controller)', () {
       const LiveBrowserBridge bridge = LiveBrowserBridge(
-        open: _fakeOpen,
+        markActive: _fakeMarkActive,
         status: _fakeStatus,
         control: _fakeControl,
       );
-      expect(bridge.open, isNotNull);
+      expect(bridge.markActive, isNotNull);
       expect(bridge.status, isNotNull);
       expect(bridge.control, isNotNull);
     });
   });
 }
 
-Future<LiveBrowserOpenOutcome> _fakeOpen(
-  String sessionId, {
-  String? url,
-  bool takeControl = true,
-}) async => const LiveBrowserOpenOutcome(ok: true);
+Future<void> _fakeMarkActive(String sessionId) async {}
 
 Future<Map<String, dynamic>> _fakeStatus(String sessionId) async =>
-    <String, dynamic>{'open': false, 'mode': 'closed'};
+    <String, dynamic>{
+      'open': false,
+      'screen': 'closed',
+      'mode': 'user',
+      'live_session': 'none',
+    };
 
 Future<Map<String, dynamic>> _fakeControl(
   String sessionId, {

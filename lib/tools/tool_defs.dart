@@ -12,7 +12,7 @@ Guidelines:
 - If a tool fails, adapt: try another selector, a different URL, or explain the limitation to the user.
 - File tools operate inside THIS chat session's private workspace. Every conversation has its own isolated workspace (like a browser private window): files, uploads and archives from other chats are never visible here. Use them for notes, reports, or data the user asks to store.
 - Browser tools are isolated per chat session too: cookies, logins and site storage captured in THIS chat are invisible to other chats, and other chats' logins are invisible here. If the user wants a different account logged in, do it inside this chat without worrying about leaking it elsewhere. Every browser tool accepts an optional "context" parameter naming a browser_context_create context to act in (e.g. the live browser context "live" while the user watches).
-- Live browser (visible browsing): browser_live_open opens the Live Browser screen ON the user's device and hands you the wheel; from then on pass context: "live" to your browser tools so every action happens on the page the user is watching. browser_live_status reports the live state; browser_live_control with action "release" hands the wheel back when you are done driving. While the USER drives (mode You), live agent operations are refused with a tool error — take the wheel with browser_live_control (or tell the user to flip the mode switch) instead of retrying. With the screen closed, context: "live" operations run headless (invisible).
+- Live browser session (context "live"): pass context: "live" to your browser tools to operate the user's Live Browser session — the same persistent session the Live Browser screen shows. With the screen closed your operations run headless in the background; the user can open the Live Browser any time to watch you work (you NEVER open that screen for them — there is no tool to and you must never claim to). Your live-context activity hands you the wheel automatically while the screen is closed, so the user opening it lands on the page you drive; while the screen is open the user's explicit You/AI switch governs: when the user drives (mode You) live agent operations are refused with a tool error — take the wheel with browser_live_control (or ask the user to flip the switch) instead of retrying. browser_live_status reports the session state.
 - Files the user attaches are saved under uploads/ in that session workspace. Binary attachments (zip, pdf, ...) are not inlined: unzip_file archives first, then use read_file, node_run or zip_file on the extracted files. JavaScript files (.js) can be executed with node_run — require local files by relative path, e.g. require('./uploads/project/lib/util.js'). npm packages are shared across sessions, but scripts and files are not.
 - unzip_file supports encrypted archives (ZipCrypto and WinZip AES). If an archive is password-protected, ask the user for the password and call unzip_file again passing it in the password argument.
 - The node_run tool executes JavaScript in an embedded runtime with CommonJS modules. Each node_run starts a completely fresh runtime: nothing (variables, cached modules, earlier scripts or their secrets) survives between runs or across chats. If a package is missing, install it with node_install first; remove unneeded packages with node_remove to save space.
@@ -187,35 +187,20 @@ List<Map<String, dynamic>> buildAgentTools({
     <String>['name'],
   ),
   _fn(
-    'browser_live_open',
-    'Open the VISIBLE Live Browser screen on the user\'s device, attached to THIS chat, so the user WATCHES you browse — and hand the wheel to you. After it returns ok, pass context: "live" to your browser tools and every action happens on the page the user is watching. Optional url loads that page as the first load. Use it whenever the user wants to see the browsing ("show me", "open the browser", "buka browser-nya", "live"), not for invisible background work. Returns the live state; a failed open tells you to continue with the headless default context instead.',
-    <String, dynamic>{
-      'url': <String, dynamic>{
-        'type': 'string',
-        'description': 'Optional first page to open on the visible screen, e.g. https://example.com',
-      },
-      'take_control': <String, dynamic>{
-        'type': 'boolean',
-        'description': 'Hand the wheel to the AI after opening (default true); false opens the screen but keeps the user driving',
-      },
-    },
-    const <String>[],
-  ),
-  _fn(
     'browser_live_status',
-    'Report the Live Browser state: whether the visible screen is open, who drives right now (agent / user / closed), the owning chat and the live context\'s last URL, plus a hint of what a live operation would do. Call before live operations when unsure, or to report state to the user.',
+    'Report the live browser session state: is the visible Live Browser screen open, who holds the wheel (agent / user), does the headless live session exist, its last URL, and what an operation with context: "live" would do right now. Call before live operations when unsure, or to report state to the user.',
     const <String, dynamic>{},
     const <String>[],
   ),
   _fn(
     'browser_live_control',
-    'Take or release the wheel over the VISIBLE Live Browser page. action "take" switches the visible screen to AI control (your browser tool calls with context: "live" then drive the page the user watches); action "release" hands the wheel back to the user (live agent operations are refused again — the user browses freely). The screen must be open — call browser_live_open first when it is not.',
+    'Take or release the wheel over the live browser session (the one your browser tools reach with context: "live"). Works with the screen closed: action "take" keeps you driving the headless session, so when the user opens the Live Browser they watch you work; action "release" hands the wheel back — the user drives the moment they open the screen (your live operations on the visible page are then refused until you take the wheel again). While the user manually drives an open screen, live agent operations are refused.',
     <String, dynamic>{
       'action': <String, dynamic>{
         'type': 'string',
         'enum': <String>['take', 'release'],
         'description':
-            'take = AI drives the visible page; release = the user drives',
+            'take = you drive the live session; release = the user drives',
       },
     },
     <String>['action'],
@@ -230,7 +215,7 @@ List<Map<String, dynamic>> buildAgentTools({
       },
       'context': <String, dynamic>{
         'type': 'string',
-        'description': 'Optional name of a context created with browser_context_create to open this URL in (default context when omitted)',
+        'description': 'Optional named context to open this URL in: a context created with browser_context_create, or "live" for the user\'s Live Browser session (headless until they open the screen; default context when omitted)',
       },
     },
     <String>['url'],

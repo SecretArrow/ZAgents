@@ -609,14 +609,15 @@ final toolExecutorProvider = Provider<ToolExecutor>((ref) {
     // root availability, so the agent can confirm what the user claims
     // instead of trusting a blind "yes".
     deviceStatus: () => ref.read(deviceShellServiceProvider),
-    // v1.63.0 — the AI-controlled live browser: the bridge adapts the
-    // UI-side LiveBrowserController onto the UI-free seam the executor
-    // depends on (browser_live_open / browser_live_status /
-    // browser_live_control).
+    // v1.63.0 → v1.64.0 — the AI works IN the live browser session: the
+    // bridge adapts the UI-side LiveBrowserController onto the UI-free
+    // seam the executor depends on (browser_live_status /
+    // browser_live_control + the live-context activity hook). The AI
+    // never opens the Live Browser screen — the user opens it and
+    // watches the session the agent drives.
     liveBrowser: LiveBrowserBridge(
-      open: (String sessionId, {String? url, bool takeControl = true}) => ref
-          .read(liveBrowserProvider.notifier)
-          .requestOpen(sessionId, url: url, takeControl: takeControl),
+      markActive: (String sessionId) async =>
+          ref.read(liveBrowserProvider.notifier).markAgentActivity(),
       status: (String sessionId) =>
           ref.read(liveBrowserProvider.notifier).describeForModel(sessionId),
       control: (String sessionId, {required bool take}) => ref

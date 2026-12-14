@@ -113,24 +113,12 @@ class _LiveBrowserScreenState extends ConsumerState<LiveBrowserScreen> {
     final AppStrings strings = stringsOf(context);
     final LiveBrowserState live = ref.watch(liveBrowserProvider);
     // The restored URL lands asynchronously with the attach result: mirror
-    // it into the URL bar once it arrives.
+    // it into the URL bar once it arrives. v1.64.0 — the restored page is
+    // the live session's CURRENT page (the row the AI drove headless
+    // included), so the user opening the screen lands exactly where the
+    // agent is working.
     ref.listen<String>(
       liveBrowserProvider.select((LiveBrowserState s) => s.initialUrl),
-      (String? previous, String next) {
-        if (next.isEmpty || next == previous) return;
-        _currentUrl = next;
-        _urlField.value = TextEditingValue(
-          text: next,
-          selection: const TextSelection.collapsed(offset: 0),
-        );
-      },
-    );
-    // v1.63.0 — a programmatic open (browser_live_open) may name the
-    // first page: it beats the hibernated restore exactly once (the
-    // controller clears it on detach, so a later manual reopen restores
-    // the last page instead). Mirrors the same URL-bar sync as above.
-    ref.listen<String>(
-      liveBrowserProvider.select((LiveBrowserState s) => s.requestedUrl),
       (String? previous, String next) {
         if (next.isEmpty || next == previous) return;
         _currentUrl = next;
@@ -319,9 +307,8 @@ class _LiveBrowserScreenState extends ConsumerState<LiveBrowserScreen> {
     }
     return InAppWebView(
       key: const Key('live-browser-webview'),
-      // v1.63.0 — the AI-requested first page (browser_live_open's url
-      // argument) beats the hibernated restore; detach clears it, so
-      // only this first build ever sees it.
+      // The live session's restored page (the AI's headless work
+      // included — v1.64.0); only this first build ever sees it.
       initialUrlRequest: URLRequest(url: WebUri(_firstLoadUrl(live))),
       initialSettings: WebViewAutomation.settingsFor(_ua!),
       // Same private-window hardening the headless engines apply: new
@@ -404,11 +391,10 @@ class _LiveBrowserScreenState extends ConsumerState<LiveBrowserScreen> {
     );
   }
 
-  /// The WebView's first load (v1.63.0): the AI-requested first page
-  /// (browser_live_open's url argument) beats the hibernated restore;
-  /// neither present starts a fresh blank page.
+  /// The WebView's first load: the hibernated restore (the live
+  /// session's last page — including whatever the AI drove headless);
+  /// nothing there starts a fresh blank page.
   String _firstLoadUrl(LiveBrowserState live) {
-    if (live.requestedUrl.isNotEmpty) return live.requestedUrl;
     return live.initialUrl.isEmpty ? 'about:blank' : live.initialUrl;
   }
 

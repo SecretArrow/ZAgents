@@ -9,8 +9,6 @@ import '../../l10n/app_strings.dart';
 import '../../models/models.dart';
 import '../../services/agent_controller.dart'
     show ChatState, ConfirmationRequest, ModuleSetupRequest;
-import '../../services/live_browser_controller.dart'
-    show LiveBrowserOpenRequest, liveBrowserOpenRequestProvider;
 import '../../services/voice_call_controller.dart'
     show
         VoiceCallController,
@@ -29,7 +27,6 @@ import '../widgets/app_message.dart';
 import '../widgets/avatar_companion.dart';
 import '../widgets/voice_call_panel.dart';
 import '../../services/update_checker.dart' show UpdateCheckResult;
-import 'browser_screen.dart';
 import 'providers_screen.dart';
 import 'settings_screen.dart';
 
@@ -158,26 +155,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         _openSetupSheet(next);
       },
     );
-    // v1.63.0 — the AI-controlled live browser: when the agent calls
-    // browser_live_open, the LiveBrowserController emits an open request
-    // here; the shell (the root route that owns the navigator context)
-    // pushes the visible screen for the requesting chat and consumes the
-    // request. The screen's own attach() then resolves the controller's
-    // open waiter, so the tool result lands only once the user can
-    // actually watch.
-    ref.listen<LiveBrowserOpenRequest?>(liveBrowserOpenRequestProvider, (
-      LiveBrowserOpenRequest? prev,
-      LiveBrowserOpenRequest? next,
-    ) {
-      if (next == null || identical(prev, next)) return;
-      ref.read(liveBrowserOpenRequestProvider.notifier).state = null;
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => LiveBrowserScreen(sessionId: next.sessionId),
-        ),
-      );
-      showAppMessage(context, strings.liveBrowserOpenedByAgent);
-    });
+    // v1.63.0's AI-opened Live Browser push was REMOVED in v1.64.0: the
+    // agent now works IN the live session headless (context: "live") and
+    // the Live Browser screen is opened ONLY by the user — they watch
+    // the AI drive the page the moment they do.
 
     // v1.61.0 — the floating avatar companion rides ABOVE the whole
     // shell (app bar + chat + composer) as this Stack's last child;
