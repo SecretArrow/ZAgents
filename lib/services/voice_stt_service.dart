@@ -59,6 +59,21 @@ import 'voice_languages.dart';
 /// the plugin allows: [stop] + a fresh [listen] — and the re-arm loop
 /// continues in the NEW locale.
 ///
+/// v1.66.0 — the SILENCE SENTENCE: [listen]'s `pauseFor` (the call
+/// passes the user's configured silence-threshold setting) rides the
+/// plugin's own endpointing — on Android it is the recognizer intent's
+/// `EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS`, and the
+/// plugin's Dart layer stops the session itself when no NEW result
+/// arrives for that long (partial or final). The stop flushes the
+/// accumulated words as ONE settled final (a stubborn platform's flush
+/// is covered by the plugin's finalTimeout promotion of the last
+/// partial), so the sentence the user spoke up to the silence is
+/// exactly the sentence the call processes — and the re-arm loop has
+/// the mic back, listening for the next utterance. Without it the
+/// utterance's end is the platform's own mood: sometimes 1s, sometimes
+/// never until the session hard-times-out, which is the "it heard me
+/// but never answered" drift the silence threshold exists to pin.
+///
 /// Errors are reported through [listen]'s `onError` as the channel
 /// error name ('error_network_timeout', ...) or the thrown exception's
 /// message, and NEVER re-thrown out of [listen] or [stop].
@@ -104,6 +119,11 @@ class VoiceSttService {
   int _generation = 0;
   int _refusedRears = 0;
   String? _activeLocaleId;
+
+  /// v1.66.0 — the silence-threshold duration carried into every
+  /// session's listen options (see [listen]); null restores the
+  /// plugin's default endpointing.
+  Duration? _pauseFor;
   Timer? _rearmTimer;
   int _lastListeningMicros = -1;
 
@@ -161,6 +181,12 @@ class VoiceSttService {
   /// [onPartial] receives the provisional words, [onFinal] the settled
   /// transcript, [onError] channel error names / messages — nothing is
   /// ever thrown out of here.
+  ///
+  /// v1.66.0 — [pauseFor] is the SILENCE THRESHOLD: after that long
+  /// with no new recognized words the session ends and the words
+  /// collected so far are flushed as one settled final (the call's
+  /// configured sentence-break). It rides every session this listen
+  /// starts, re-arms included, until the next [listen] replaces it.
   Future<void> listen({
     required String localeCode,
     required void Function(String text) onPartial,
@@ -168,6 +194,7 @@ class VoiceSttService {
     void Function(String error)? onError,
     void Function()? onSoundLevel,
     bool autoRestart = false,
+    Duration? pauseFor,
   }) async {
     final String resolved = _sttLocaleFor(localeCode);
     // Wire the callers FIRST: every failure path below (including the
@@ -176,6 +203,7 @@ class VoiceSttService {
     _onFinal = onFinal;
     _onError = onError;
     _onSoundLevel = onSoundLevel;
+    _pauseFor = pauseFor;
     if (_listening && resolved == _activeLocaleId) {
       return;
     }
@@ -212,7 +240,8 @@ class VoiceSttService {
   // ── session machinery ──────────────────────────────────────────────
 
   /// One platform listening session — also the re-arm body, so a
-  /// re-armed session is byte-identical to the first one.
+  /// re-armed session is byte-identical to the first one (the silence
+  /// threshold included: v1.66.0 rides every session the call starts).
   Future<void> _startSession(String resolved, {required bool callMode}) async {
     _rearmTimer?.cancel();
     _rearmTimer = null;
@@ -231,6 +260,7 @@ class VoiceSttService {
           partialResults: true,
           listenMode: ListenMode.dictation,
           localeId: resolved,
+          pauseFor: _pauseFor,
         ),
       );
       // The call may have been stopped while the platform was arming.
@@ -319,6 +349,7 @@ class VoiceSttService {
           partialResults: true,
           listenMode: ListenMode.dictation,
           localeId: locale,
+          pauseFor: _pauseFor,
         ),
       );
       if (generation != _generation || !_callMode) {

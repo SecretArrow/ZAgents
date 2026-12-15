@@ -75,7 +75,7 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
     });
   }
 
-  /// The settings-write half, narrowed to the v1.58/v1.59 voice
+  /// The settings-write half, narrowed to the v1.58/v1.59/v1.66 voice
   /// fields: the same immediate-persistence pattern as
   /// SettingsScreen._commit.
   void _commit({
@@ -85,6 +85,7 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
     String? voiceTtsVoice,
     double? voiceSpeechRate,
     String? voiceTranslationMode,
+    double? voiceSilenceSeconds,
   }) {
     final AppSettings current = ref.read(settingsProvider);
     ref
@@ -97,6 +98,7 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             voiceTtsVoice: voiceTtsVoice,
             voiceSpeechRate: voiceSpeechRate,
             voiceTranslationMode: voiceTranslationMode,
+            voiceSilenceSeconds: voiceSilenceSeconds,
           ),
         );
   }
@@ -393,6 +395,61 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             ),
             const SizedBox(height: 16),
 
+            // -- Silence threshold (v1.66.0) --------------------------
+            // How long the call waits after the last recognized words
+            // with no new sound before the collected speech is flushed
+            // as ONE settled sentence and processed; the call then
+            // keeps listening for the next utterance. Deliberately the
+            // SECOND-TO-LAST card (the AI-processing toggle stays last):
+            // every v1.58.0 layout expectation above (rate slider
+            // on-screen, translation card within the cache extent) is
+            // preserved byte-for-byte, and the bottom of the list is
+            // where the newest cards live.
+            _card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    strings.voiceSilenceLabel,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    strings.voiceSilenceHint,
+                    style: TextStyle(fontSize: 12, color: palette.muted),
+                  ),
+                  Slider(
+                    key: const Key('voice-silence-slider'),
+                    min: minVoiceSilenceSeconds,
+                    max: maxVoiceSilenceSeconds,
+                    // 0.5 s grid: a drag lands on exact half seconds.
+                    divisions:
+                        ((maxVoiceSilenceSeconds - minVoiceSilenceSeconds) * 2)
+                            .round(),
+                    label: strings.voiceSilenceValue(
+                      _normalizeSilence(settings.voiceSilenceSeconds),
+                    ),
+                    // Clamped for display so a foreign, out-of-range
+                    // restored value can never crash the slider.
+                    value: _normalizeSilence(settings.voiceSilenceSeconds),
+                    onChanged: (double value) =>
+                        _commit(voiceSilenceSeconds: _normalizeSilence(value)),
+                  ),
+                  Text(
+                    strings.voiceSilenceValue(
+                      _normalizeSilence(settings.voiceSilenceSeconds),
+                    ),
+                    key: const Key('voice-silence-value'),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: palette.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
             // -- AI-assisted processing (v1.59.0) ---------------------
             // Deliberately the LAST card: every v1.58.0 layout
             // expectation above (rate slider on-screen, translation card
@@ -426,6 +483,16 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
   /// use, so a foreign value cannot reach the engine out of range).
   double _normalizeRate(double raw) {
     final double clamped = raw < 0.1 ? 0.1 : (raw > 2.0 ? 2.0 : raw);
+    return double.parse(clamped.toStringAsFixed(1));
+  }
+
+  /// Snap a raw slider position onto the half-second 1.0..10.0 grid —
+  /// the silence-threshold value the settings store keeps (the seams
+  /// clamp again, so a foreign restored value stays in range).
+  double _normalizeSilence(double raw) {
+    final double clamped = raw < minVoiceSilenceSeconds
+        ? minVoiceSilenceSeconds
+        : (raw > maxVoiceSilenceSeconds ? maxVoiceSilenceSeconds : raw);
     return double.parse(clamped.toStringAsFixed(1));
   }
 

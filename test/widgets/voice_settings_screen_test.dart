@@ -181,6 +181,47 @@ void main() {
     },
   );
 
+  testWidgets('silence threshold slider renders the 2s default and persists '
+      'a drag (v1.66.0)', (WidgetTester tester) async {
+    final ProviderContainer container = await openScreen(tester);
+
+    // Second-to-last card: scroll it into view like the AI toggle above.
+    expect(container.read(settingsProvider).voiceSilenceSeconds, 2.0);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('voice-silence-slider')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await settle(tester);
+
+    // The 2s default on the 1.0..10.0 half-second grid, labeled in the
+    // app language (the harness pumps 'en').
+    expect(find.text('Silence threshold'), findsOneWidget);
+    final Slider silence = tester.widget<Slider>(
+      find.byKey(const Key('voice-silence-slider')),
+    );
+    expect(silence.value, 2.0);
+    expect(silence.min, 1.0);
+    expect(silence.max, 10.0);
+    expect(silence.divisions, 18);
+    expect(find.byKey(const Key('voice-silence-value')), findsOneWidget);
+    // The value line under the slider (the Slider.label itself only
+    // exists mid-drag, so the settled tree carries exactly one).
+    expect(find.text('2.0 seconds'), findsOneWidget);
+
+    // A tap on the track center moves the value to the midpoint (5.5,
+    // on the 0.5 s grid) and persists it through the settings store.
+    await tester.tap(find.byKey(const Key('voice-silence-slider')));
+    await settle(tester);
+
+    expect(container.read(settingsProvider).voiceSilenceSeconds, 5.5);
+    final Slider moved = tester.widget<Slider>(
+      find.byKey(const Key('voice-silence-slider')),
+    );
+    expect(moved.value, 5.5);
+    expect(find.text('5.5 seconds'), findsOneWidget);
+  });
+
   testWidgets('language sheet lists registry rows and persists the code', (
     WidgetTester tester,
   ) async {

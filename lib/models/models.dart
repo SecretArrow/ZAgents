@@ -943,6 +943,26 @@ int clampAutoRetryDelay(Object? value) {
   return parsed;
 }
 
+/// v1.66.0 — bounds of the voice-call silence threshold: how long (in
+/// seconds) the call keeps waiting after the last recognized words
+/// before the accumulated utterance is flushed as ONE sentence and
+/// processed. 1s floors the value (faster than a recognizer can
+/// reliably end a phrase); 10s is a ceiling for very slow speakers —
+/// past it the call feels broken anyway. Default 2.0 (the user-set
+/// convention for a responsive sentence break).
+const double minVoiceSilenceSeconds = 1.0;
+const double maxVoiceSilenceSeconds = 10.0;
+const double defaultVoiceSilenceSeconds = 2.0;
+
+double clampVoiceSilenceSeconds(Object? value) {
+  final double parsed = value is num
+      ? value.toDouble()
+      : double.tryParse('$value') ?? defaultVoiceSilenceSeconds;
+  if (parsed < minVoiceSilenceSeconds) return minVoiceSilenceSeconds;
+  if (parsed > maxVoiceSilenceSeconds) return maxVoiceSilenceSeconds;
+  return parsed;
+}
+
 /// Guesses the [AttachmentKind] of a picked file from its extension.
 AttachmentKind attachmentKindFor(String fileName) {
   final String ext = fileName.contains('.')
@@ -1057,6 +1077,12 @@ class AppSettings {
     // cleaned up by the configured AI provider before it is sent into the
     // open chat, instead of trusting the on-device recognizer verbatim.
     this.voiceAiProcessing = true,
+    // v1.66.0 — the voice-call SILENCE THRESHOLD (seconds): after this
+    // long with no new recognized words, the utterance collected so far
+    // is flushed as ONE settled sentence and processed; the call keeps
+    // listening for the next one. Clamped on the seams via
+    // clampVoiceSilenceSeconds.
+    this.voiceSilenceSeconds = defaultVoiceSilenceSeconds,
     List<ProviderPreset>? presets,
   }) : presets = presets ?? _defaultPresets();
 
@@ -1209,6 +1235,14 @@ class AppSettings {
   /// recognizer transcript is sent verbatim.
   final bool voiceAiProcessing;
 
+  /// v1.66.0 — the voice-call SILENCE THRESHOLD in seconds: how long the
+  /// call waits after the last recognized words with no new sound before
+  /// the accumulated speech is flushed as ONE settled sentence and sent
+  /// to the AI like a typed prompt (the call stays open and listening —
+  /// only the hang-up ends it). Defaults to 2.0; clamped to 1.0..10.0 at
+  /// the seams.
+  final double voiceSilenceSeconds;
+
   /// Provider presets, each with its own API key. The active connection is
   /// still [providerName]/[baseUrl]/[apiKey]/[model]; switching a preset
   /// copies its values into the active fields.
@@ -1257,6 +1291,7 @@ class AppSettings {
     double? voiceSpeechRate,
     String? voiceTranslationMode,
     bool? voiceAiProcessing,
+    double? voiceSilenceSeconds,
     List<ProviderPreset>? presets,
   }) => AppSettings(
     providerName: providerName ?? this.providerName,
@@ -1295,6 +1330,9 @@ class AppSettings {
     voiceSpeechRate: voiceSpeechRate ?? this.voiceSpeechRate,
     voiceTranslationMode: voiceTranslationMode ?? this.voiceTranslationMode,
     voiceAiProcessing: voiceAiProcessing ?? this.voiceAiProcessing,
+    voiceSilenceSeconds: clampVoiceSilenceSeconds(
+      voiceSilenceSeconds ?? this.voiceSilenceSeconds,
+    ),
     presets: presets ?? this.presets,
   );
 
@@ -1333,6 +1371,7 @@ class AppSettings {
     'voiceSpeechRate': voiceSpeechRate,
     'voiceTranslationMode': voiceTranslationMode,
     'voiceAiProcessing': voiceAiProcessing,
+    'voiceSilenceSeconds': voiceSilenceSeconds,
     'presets': presets.map((p) => p.toJson()).toList(),
   };
 
@@ -1379,6 +1418,9 @@ class AppSettings {
           : 0.5,
       voiceTranslationMode: json['voiceTranslationMode'] as String? ?? 'off',
       voiceAiProcessing: json['voiceAiProcessing'] as bool? ?? true,
+      voiceSilenceSeconds: clampVoiceSilenceSeconds(
+        json['voiceSilenceSeconds'] ?? defaultVoiceSilenceSeconds,
+      ),
       presets: (json['presets'] as List<dynamic>?)
           ?.whereType<Map<String, dynamic>>()
           .map(ProviderPreset.fromJson)
@@ -1468,6 +1510,8 @@ class AppSettings {
       voiceTranslationMode: voiceTranslationMode,
       // v1.59.0 — forwarded per the RULE above.
       voiceAiProcessing: voiceAiProcessing,
+      // v1.66.0 — forwarded per the RULE above.
+      voiceSilenceSeconds: voiceSilenceSeconds,
       presets: merged,
     );
   }

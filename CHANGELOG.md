@@ -4,6 +4,37 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.66.0 — the silence sentence: a 2-second pause is the end of the utterance
+
+The voice call's ears were the platform's mood: when an utterance "ended"
+was whatever the OS recognizer felt like — sometimes after one second,
+sometimes never until the session hard-timed-out, which is the "it heard
+me but never answered" drift. Now the call ends every utterance on the
+user's own terms:
+
+* **The silence threshold** (new `AppSettings.voiceSilenceSeconds`, default
+  **2.0 s**) rides every listen session the call starts. After that long
+  with no NEW recognized words, the session ends and the words collected
+  up to the silence land as ONE settled final — the sentence that is
+  processed as a chat prompt, exactly like typing it. The mechanics are
+  the plugin's own endpointing (`SpeechListenOptions.pauseFor`): on
+  Android it is the recognizer intent's
+  `EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS`, and the plugin's
+  Dart layer stops the session itself when no new result arrives for that
+  long (a stubborn platform's flush is covered by the plugin's
+  finalTimeout promotion of the last partial).
+* **The line keeps listening.** The flush is just another platform
+  session end to the v1.62.0 re-arm loop: the mic re-arms immediately and
+  waits for the NEXT utterance — speak, pause two seconds, speak again,
+  and each sentence is its own turn in the open chat. Nothing about the
+  call's lifecycle changed: only the hang-up button ends it, and
+  multitasking (listen while the agent thinks, works, answers) is
+  untouched.
+* **The threshold is a setting.** Voice settings grows a half-second-grid
+  slider (1.0–10.0 s) under "Silence threshold", persisted with the rest
+  of the settings and carried into every session a call starts (re-arms
+  included, language switches included).
+
 ## v1.65.1 — the release-gate lint fix for the control-mode constructor
 
 The v1.65.0 release gate failed on exactly one analyzer info: the new

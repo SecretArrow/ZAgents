@@ -694,6 +694,32 @@ void main() {
 
     expect(stt.listenLocaleIds, <String>['id_ID']);
   });
+
+  testWidgets('every listen session rides the configured silence threshold '
+      '(v1.66.0)', (WidgetTester tester) async {
+    final ScriptedLlmClient llm = ScriptedLlmClient(<AssistantTurn>[
+      AssistantTurn(content: 'unused'),
+    ]);
+    await tester.pumpWidget(
+      wrap(
+        llm: llm,
+        settings: AppSettings(
+          apiKey: 'test-key',
+          model: 'gpt-test',
+          voiceAiProcessing: false,
+          // A non-default break: the call must pass EXACTLY what the
+          // user set, not its own default.
+          voiceSilenceSeconds: 3.5,
+        ),
+      ),
+    );
+    await tester.pump();
+    await startCall(tester);
+
+    expect(stt.listenPauseFors, <Duration?>[
+      const Duration(milliseconds: 3500),
+    ]);
+  });
 }
 
 /// Minimal fake implementing the public `SpeechToText` interface that
@@ -713,6 +739,10 @@ class _FakeSpeechToText implements SpeechToText {
   int listenCalls = 0;
   int stopCalls = 0;
   final List<String?> listenLocaleIds = <String?>[];
+
+  /// v1.66.0 — the pauseFor each listen session received: the silence
+  /// threshold the call passes from its settings.
+  final List<Duration?> listenPauseFors = <Duration?>[];
   bool _listening = false;
 
   /// Test drivers that replay plugin events onto captured listeners.
@@ -813,6 +843,7 @@ class _FakeSpeechToText implements SpeechToText {
     listenCalls++;
     resultListener = onResult;
     listenLocaleIds.add(listenOptions?.localeId ?? localeId);
+    listenPauseFors.add(listenOptions?.pauseFor);
     _listening = true;
   }
 

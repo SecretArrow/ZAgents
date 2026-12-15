@@ -1009,6 +1009,12 @@ abstract class AppStrings {
   String get voiceAiProcessingLabel;
   String get voiceAiProcessingHint;
 
+  /// v1.66.0 — the voice-call silence threshold: label, hint and the
+  /// formatted seconds value above the slider.
+  String get voiceSilenceLabel;
+  String get voiceSilenceHint;
+  String voiceSilenceValue(double seconds);
+
   // -- Voice call screen (v1.58.0) -------------------------------------
   /// Call screen title + the live state captions.
   String get voiceCallTitle;
@@ -3132,6 +3138,14 @@ class AppStringsEn implements AppStrings {
   @override
   String get voiceAiProcessingHint =>
       'The AI provider cleans up each utterance (fillers, punctuation, mis-heard words) before it lands in the chat — off keeps the raw on-device transcript';
+  @override
+  String get voiceSilenceLabel => 'Silence threshold';
+  @override
+  String get voiceSilenceHint =>
+      'After this long with no new sound, the words collected so far are processed as one sentence — the call stays open and listens for the next one';
+  @override
+  String voiceSilenceValue(double seconds) =>
+      '${seconds.toStringAsFixed(1)} seconds';
 
   // -- Voice call screen (v1.58.0) -------------------------------------
   @override
@@ -5304,6 +5318,14 @@ class AppStringsId implements AppStrings {
   @override
   String get voiceAiProcessingHint =>
       'Provider AI merapikan tiap ucapan (kata sambung, tanda baca, salah dengar) sebelum masuk ke chat — nonaktif memakai transkrip mentah di perangkat';
+  @override
+  String get voiceSilenceLabel => 'Ambang keheningan';
+  @override
+  String get voiceSilenceHint =>
+      'Setelah selama ini tidak ada suara baru, ucapan yang terkumpul diproses sebagai satu kalimat — panggilan tetap terbuka dan mendengarkan ucapan berikutnya';
+  @override
+  String voiceSilenceValue(double seconds) =>
+      '${seconds.toStringAsFixed(1)} detik';
 
   // -- Voice call screen (v1.58.0) -------------------------------------
   @override

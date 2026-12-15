@@ -2094,6 +2094,14 @@ class AppStringsEs implements AppStrings {
   @override
   String get voiceAiProcessingHint =>
       'El proveedor de IA limpia cada frase (muletillas, puntuación, palabras mal oídas) antes de entrar al chat — desactivado usa la transcripción local sin corregir';
+  @override
+  String get voiceSilenceLabel => 'Umbral de silencio';
+  @override
+  String get voiceSilenceHint =>
+      'Tras este tiempo sin voz nueva, lo dicho hasta entonces se procesa como una sola frase — la llamada sigue abierta y escucha la siguiente';
+  @override
+  String voiceSilenceValue(double seconds) =>
+      '${seconds.toStringAsFixed(1)} segundos';
 
   // -- Voice call screen (v1.58.0) -------------------------------------
   @override

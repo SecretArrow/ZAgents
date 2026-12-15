@@ -13,7 +13,8 @@ import '../di.dart'
         settingsProvider,
         speechServiceProvider;
 import '../l10n/app_strings.dart' show AppStrings, appStringsFor;
-import '../models/models.dart' show AppSettings, ChatMessage, Role;
+import '../models/models.dart'
+    show AppSettings, ChatMessage, Role, clampVoiceSilenceSeconds;
 import 'agent_controller.dart' show ChatState;
 import 'llm_client.dart' show AssistantTurn, LlmConfig;
 import 'voice_echo_guard.dart' show VoiceEchoGuard;
@@ -129,6 +130,17 @@ class VoiceCallState {
 /// the chat that is on screen, and the chat's own reply is spoken
 /// aloud. It is a REAL two-way line: always on, always listening,
 /// turn after turn — and only the hang-up ([end]) stops it.
+///
+/// v1.66.0 — the SILENCE SENTENCE: the mic now ends every utterance on
+/// the user's own terms. The configured silence threshold
+/// ([AppSettings.voiceSilenceSeconds], default 2s, editable in Voice
+/// settings) rides every listen session; when no new recognized words
+/// arrive for that long, the plugin flushes the session and the words
+/// collected up to the silence land as ONE settled final — the
+/// sentence that is processed as a chat prompt, exactly like typing it.
+/// The line then re-arms and keeps listening for the NEXT utterance:
+/// speak, pause two seconds, speak again — two turns, one call, nothing
+/// but the hang-up button ever closes it.
 ///
 /// v1.62.0 — the line is a PROMPT QUEUE that keeps multitasking: the
 /// mic stays open through EVERY phase, and every settled transcript
@@ -561,13 +573,28 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   /// re-arms itself after every platform session end until the call's
   /// hang-up (v1.60.0's continuous line). Failure keeps the previous
   /// locale; recognition continues either way.
+  ///
+  /// v1.66.0 — every session also carries the configured SILENCE
+  /// THRESHOLD ([AppSettings.voiceSilenceSeconds]): after that long
+  /// with no new recognized words the plugin ends the session and the
+  /// words collected so far arrive as ONE settled final — the sentence
+  /// the call processes — and the re-arm loop keeps the line open for
+  /// the next utterance. The setting is read per listen, so a change in
+  /// Settings rides the next call (or the next language switch).
   Future<void> _listenIn(String localeCode) async {
+    final AppSettings settings = _settings();
     try {
       await ref
           .read(voiceSttServiceProvider)
           .listen(
             localeCode: localeCode,
             autoRestart: true,
+            pauseFor: Duration(
+              milliseconds:
+                  (clampVoiceSilenceSeconds(settings.voiceSilenceSeconds) *
+                          1000)
+                      .round(),
+            ),
             onPartial: _onPartial,
             onFinal: _onFinal,
             onError: _onSttError,

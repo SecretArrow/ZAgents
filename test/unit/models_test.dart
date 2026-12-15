@@ -156,6 +156,57 @@ void main() {
     });
   });
 
+  group('voice silence threshold (v1.66.0)', () {
+    test('defaults to the 2s sentence break', () {
+      expect(AppSettings().voiceSilenceSeconds, 2.0);
+    });
+
+    test('json roundtrip preserves the value', () {
+      final AppSettings settings = AppSettings(voiceSilenceSeconds: 4.5);
+      final AppSettings decoded = AppSettings.fromJson(settings.toJson());
+      expect(decoded.voiceSilenceSeconds, 4.5);
+    });
+
+    test(
+      'storage without the field falls back to 2.0 (backward compatible)',
+      () {
+        final AppSettings decoded = AppSettings.fromJson(<String, dynamic>{
+          'apiKey': 'k',
+        });
+        expect(decoded.voiceSilenceSeconds, 2.0);
+      },
+    );
+
+    test('json storage clamps corrupted values into 1.0..10.0', () {
+      expect(
+        AppSettings.fromJson(<String, dynamic>{'voiceSilenceSeconds': 0.2})
+            .voiceSilenceSeconds,
+        1.0,
+      );
+      expect(
+        AppSettings.fromJson(<String, dynamic>{'voiceSilenceSeconds': 99})
+            .voiceSilenceSeconds,
+        10.0,
+      );
+      expect(
+        AppSettings.fromJson(<String, dynamic>{'voiceSilenceSeconds': '7.5'})
+            .voiceSilenceSeconds,
+        7.5,
+      );
+    });
+
+    test('copyWith clamps out-of-range values', () {
+      expect(
+        AppSettings().copyWith(voiceSilenceSeconds: 0.5).voiceSilenceSeconds,
+        1.0,
+      );
+      expect(
+        AppSettings().copyWith(voiceSilenceSeconds: 50).voiceSilenceSeconds,
+        10.0,
+      );
+    });
+  });
+
   group('run until done', () {
     test('defaults to true so the agent works until tasks finish', () {
       expect(AppSettings().runUntilDone, isTrue);

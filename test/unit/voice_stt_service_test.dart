@@ -46,6 +46,10 @@ class _FakeSpeechToText implements SpeechToText {
   int listenCalls = 0;
   int stopCalls = 0;
   final List<String?> listenLocaleIds = <String?>[];
+
+  /// v1.66.0 — the pauseFor each [listen] call received in its options:
+  /// the silence-threshold plumbing this suite pins.
+  final List<Duration?> listenPauseFors = <Duration?>[];
   bool _listening = false;
 
   /// Test drivers that replay plugin events onto captured listeners.
@@ -156,6 +160,7 @@ class _FakeSpeechToText implements SpeechToText {
     }
     resultListener = onResult;
     listenLocaleIds.add(listenOptions?.localeId ?? localeId);
+    listenPauseFors.add(listenOptions?.pauseFor);
     _listening = true;
   }
 
@@ -334,6 +339,97 @@ void main() {
       expect(fake.stopCalls, 1);
       expect(service.isListening, isTrue);
     });
+  });
+
+  group('silence threshold plumbing (v1.66.0)', () {
+    test('a listen with pauseFor carries it in the engine options', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      final VoiceSttService service = VoiceSttService(engine: fake);
+      await service.listen(
+        localeCode: 'id',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+        pauseFor: const Duration(seconds: 2),
+      );
+
+      expect(fake.listenPauseFors.single, const Duration(seconds: 2));
+    });
+
+    test(
+      'a listen without pauseFor leaves the plugin default in place',
+      () async {
+        final _FakeSpeechToText fake = _FakeSpeechToText();
+        final VoiceSttService service = VoiceSttService(engine: fake);
+        await service.listen(
+          localeCode: 'en',
+          onPartial: (String text) {},
+          onFinal: (String text) {},
+        );
+
+        expect(fake.listenPauseFors.single, isNull);
+      },
+    );
+
+    test('a re-armed session keeps the silence threshold', () async {
+      final _FakeSpeechToText fake = _FakeSpeechToText();
+      final VoiceSttService service = VoiceSttService(
+        engine: fake,
+        rearmGap: Duration.zero,
+      );
+      await service.listen(
+        localeCode: 'en',
+        onPartial: (String text) {},
+        onFinal: (String text) {},
+        autoRestart: true,
+        pauseFor: const Duration(milliseconds: 3500),
+      );
+
+      // Android ends the session after the settled utterance; the
+      // re-arm must ride the SAME configured sentence break.
+      fake.emitStatus(SpeechToText.doneStatus);
+      await _flushRears();
+
+      expect(fake.listenCalls, 2);
+      expect(fake.listenPauseFors, <Duration?>[
+        const Duration(milliseconds: 3500),
+        const Duration(milliseconds: 3500),
+      ]);
+    });
+
+    test(
+      'a fresh listen replaces the silence threshold for later re-arms',
+      () async {
+        final _FakeSpeechToText fake = _FakeSpeechToText();
+        final VoiceSttService service = VoiceSttService(
+          engine: fake,
+          rearmGap: Duration.zero,
+        );
+        await service.listen(
+          localeCode: 'en',
+          onPartial: (String text) {},
+          onFinal: (String text) {},
+          autoRestart: true,
+          pauseFor: const Duration(seconds: 2),
+        );
+        // A live language switch passes the (possibly changed) setting
+        // again — the new value governs every session from here.
+        await service.listen(
+          localeCode: 'id',
+          onPartial: (String text) {},
+          onFinal: (String text) {},
+          autoRestart: true,
+          pauseFor: const Duration(seconds: 5),
+        );
+        fake.emitStatus(SpeechToText.doneStatus);
+        await _flushRears();
+
+        expect(fake.listenPauseFors, <Duration?>[
+          const Duration(seconds: 2),
+          const Duration(seconds: 5),
+          const Duration(seconds: 5),
+        ]);
+      },
+    );
   });
 
   group('result streaming', () {
