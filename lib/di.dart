@@ -26,6 +26,7 @@ import 'services/browser_automation.dart';
 import 'services/browser_session_isolation.dart';
 import 'services/chat_store.dart';
 import 'services/context_repository.dart';
+import 'services/cron_control.dart';
 import 'services/cron_repository.dart';
 import 'services/cron_scheduler.dart';
 import 'services/device_export.dart';
@@ -56,6 +57,7 @@ import 'services/session_sandbox.dart';
 import 'services/skill_registry.dart';
 import 'services/settings_repository.dart';
 import 'services/speech_service.dart';
+import 'services/standby_service.dart';
 import 'services/subagents.dart';
 import 'services/telegram_sender.dart';
 import 'services/tool_executor.dart';
@@ -122,6 +124,20 @@ final avatarProvider = NotifierProvider<AvatarController, AvatarSettings>(
 /// image_picker through the app documents directory.
 final avatarMediaServiceProvider = Provider<AvatarMediaService>((ref) {
   return AvatarMediaService(resolveBaseDir: ref.watch(documentsDirProvider));
+});
+
+/// v1.67.0 — the assistant standby: one long-lived foreground-service
+/// hold that keeps the process alive BETWEEN agent runs so cron jobs
+/// keep firing on time while the app is minimized. Boot-applied from
+/// main() and re-applied on every settings change (HomeShell listens to
+/// the toggle so ALL writers — Settings, backup restore, the Cron
+/// screen — converge here).
+final standbyServiceProvider = Provider<StandbyService>((ref) {
+  return StandbyService(
+    background: ref.watch(backgroundRunServiceProvider),
+    readSettings: () => ref.read(settingsProvider),
+    readCronState: () => ref.read(cronJobsProvider),
+  );
 });
 
 /// Telegram Bot API sender (cron action + agent relay).
@@ -638,6 +654,27 @@ final toolExecutorProvider = Provider<ToolExecutor>((ref) {
           .read(liveBrowserProvider.notifier)
           .controlForModel(sessionId, take: take),
     ),
+    // v1.67.0 — the scheduled-task seam: the AI manages the same cron
+    // store the Cron screen edits (its own reminders and recurring
+    // work). Chat-action jobs it creates default to the CALLING chat,
+    // so recurring answers land in the conversation the user asked in.
+    cron: () {
+      final CronControlLogic logic = CronControlLogic(
+        controller: ref.read(cronJobsProvider.notifier),
+        readState: () => ref.read(cronJobsProvider),
+        runNowJob: (CronJob job) =>
+            ref.read(cronSchedulerProvider).runNow(job),
+        readStandby: () => ref.read(settingsProvider).backgroundStandby,
+      );
+      return CronControlBridge(
+        list: logic.list,
+        create: logic.create,
+        toggle: logic.toggle,
+        setMaster: logic.setMaster,
+        remove: logic.remove,
+        runNow: logic.runNow,
+      );
+    }(),
     // v1.38.1 — SKILL.md files bundled with the app binary behind
     // `skill_install builtin:<name>` (no network needed).
     bundledSkills: bundledSkills,

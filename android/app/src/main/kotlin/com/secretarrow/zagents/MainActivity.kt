@@ -63,6 +63,25 @@ class MainActivity : FlutterFragmentActivity() {
                             }
                             true
                         }
+                        "startStandby" -> {
+                            // v1.67.0 — assistant standby: same foreground
+                            // service, but started in specialUse mode (see
+                            // ZAgentsForegroundService.ACTION_START_STANDBY)
+                            // so the Android 15 dataSync time quota can never
+                            // stop a 24/7 standby. Also launched from the
+                            // foreground (boot or the Settings/Cron toggle).
+                            val intent = serviceIntent(
+                                ZAgentsForegroundService.ACTION_START_STANDBY,
+                                call.argument<String>("title"),
+                                call.argument<String>("text"),
+                            )
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                            true
+                        }
                         "update" -> {
                             // startService() (not startForegroundService()):
                             // only valid while the service is already running,

@@ -647,9 +647,24 @@ class AppStringsEs implements AppStrings {
       'respuesta a Telegram (opcional).';
   @override
   String get cronRunsWhileAppOpen =>
-      'Los trabajos se ejecutan mientras la app esté activa (primer '
-      'plano o servicio en segundo plano). Las ejecuciones perdidas con '
-      'la app cerrada se omiten, no se reproducen.';
+      'Los trabajos se ejecutan mientras la app esté activa — activa '
+      '"Mantener ZAgents vivo" abajo para que se ejecuten a tiempo aunque '
+      'la app esté minimizada. Las ejecuciones perdidas con la app '
+      'cerrada se omiten, no se reproducen.';
+  @override
+  String get standbyToggleTitle => 'Mantener ZAgents vivo en segundo plano';
+  @override
+  String get standbyToggleSubtitle =>
+      'Mantiene un servicio persistente en segundo plano para que las '
+      'tareas programadas se ejecuten a tiempo aunque la app esté '
+      'minimizada o la pantalla apagada. Usa una notificación y algo de '
+      'batería.';
+  @override
+  String get standbyNotifTitle => 'ZAgents en espera';
+  @override
+  String standbyNotifBody(int activeJobs, String nextAt) => nextAt.isEmpty
+      ? 'Programación activa · sin tareas activas'
+      : 'Programación activa · $activeJobs tareas activas · próxima: $nextAt';
   @override
   String get cronNever => 'nunca';
   @override

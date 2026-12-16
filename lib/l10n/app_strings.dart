@@ -357,6 +357,16 @@ abstract class AppStrings {
   String get cronFieldAgentPrompt;
   String get cronAgentRelayHint;
   String get cronRunsWhileAppOpen;
+
+  /// v1.67.0 — the assistant-standby toggle (Settings + Cron screen):
+  /// keep the process alive BETWEEN runs so cron jobs fire on time.
+  String get standbyToggleTitle;
+  String get standbyToggleSubtitle;
+
+  /// v1.67.0 — the standby notification: title + body with the count of
+  /// enabled scheduled jobs and the next fire time ('' when none).
+  String get standbyNotifTitle;
+  String standbyNotifBody(int activeJobs, String nextAt);
   String get cronNever;
   String get cronNextRunLabel;
   String get cronLastRunLabel;
@@ -1743,8 +1753,22 @@ class AppStringsEn implements AppStrings {
       '(optional).';
   @override
   String get cronRunsWhileAppOpen =>
-      'Jobs run while the app is running (foreground or background hold). '
-      'Runs missed while the app was closed are skipped, not replayed.';
+      'Jobs run while the app is running — turn on "Keep ZAgents alive" '
+      'below to fire them on time even when the app is minimized. Runs '
+      'missed while the app was closed are skipped, not replayed.';
+  @override
+  String get standbyToggleTitle => 'Keep ZAgents alive in the background';
+  @override
+  String get standbyToggleSubtitle =>
+      'Holds a persistent background service so scheduled tasks fire on '
+      'time even when the app is minimized or the screen is off. Uses a '
+      'notification and some battery.';
+  @override
+  String get standbyNotifTitle => 'ZAgents standby';
+  @override
+  String standbyNotifBody(int activeJobs, String nextAt) => nextAt.isEmpty
+      ? 'Schedules armed · no active jobs'
+      : 'Schedules armed · $activeJobs active · next: $nextAt';
   @override
   String get cronNever => 'never';
   @override
@@ -3902,9 +3926,24 @@ class AppStringsId implements AppStrings {
       '(opsional).';
   @override
   String get cronRunsWhileAppOpen =>
-      'Job berjalan selama aplikasi aktif (foreground atau background '
-      'hold). Eksekusi yang terlewat saat aplikasi tertutup dilewati, '
+      'Job berjalan selama aplikasi aktif — nyalakan "Biarkan ZAgents '
+      'tetap aktif" di bawah agar tepat waktu walau aplikasi diminimalkan. '
+      'Eksekusi yang terlewat saat aplikasi tertutup dilewati, '
       'bukan diputar ulang.';
+  @override
+  String get standbyToggleTitle =>
+      'Biarkan ZAgents tetap aktif di latar belakang';
+  @override
+  String get standbyToggleSubtitle =>
+      'Menahan layanan latar belakang persisten agar tugas terjadwal '
+      'berjalan tepat waktu walau aplikasi diminimalkan atau layar mati. '
+      'Memakai notifikasi dan sedikit baterai.';
+  @override
+  String get standbyNotifTitle => 'ZAgents siaga';
+  @override
+  String standbyNotifBody(int activeJobs, String nextAt) => nextAt.isEmpty
+      ? 'Jadwal siap · belum ada tugas aktif'
+      : 'Jadwal siap · $activeJobs tugas aktif · berikutnya: $nextAt';
   @override
   String get cronNever => 'tidak pernah';
   @override

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../di.dart';
 import '../models/cron_job.dart';
+import '../models/models.dart' show newId;
 import 'background_service.dart';
 import 'cron_parser.dart';
 import 'cron_repository.dart';
@@ -142,6 +143,12 @@ class DefaultCronDispatcher implements CronActionDispatcher {
           <SubagentTaskSpec>[
             SubagentTaskSpec(label: job.name, prompt: job.agentPrompt),
           ],
+          // v1.67.0 — the job's OWN workspace, separate from every chat
+          // session and from other jobs: the headless agent run reads and
+          // writes files inside sessions/cron-<jobId>/, stable across
+          // fires, so a recurring job's notes never mix into a chat's
+          // private workspace (and never leak between jobs).
+          sessionId: 'cron-${job.id}',
         );
         final SubagentOutcome outcome = outcomes.first;
         await _deliver(job, outcome.answer);
@@ -302,6 +309,15 @@ class CronJobsController extends Notifier<CronState> {
         ],
       ),
     );
+    // v1.67.0 — the agent action's per-job workspace (sessions/cron-<id>,
+    // see DefaultCronDispatcher) is deleted WITH the job: a removed
+    // job's notes must not linger in the sessions directory. Best-effort
+    // — a failed cleanup never blocks the deletion.
+    try {
+      await ref.read(sessionSandboxProvider).deleteSession('cron-$id');
+    } catch (_) {
+      // Best effort: the store no longer references the folder.
+    }
   }
 
   /// Master switch: pauses/resumes ALL jobs without deleting them.
@@ -376,6 +392,229 @@ class CronJobsController extends Notifier<CronState> {
       _now,
     );
     if (next != null) await _persist(next);
+  }
+}
+
+/// v1.67.0 — the logic behind the agent's scheduled-task tools
+/// (`cron_list` / `cron_create` / `cron_toggle` / `cron_delete` /
+/// `cron_run_now`): the same persisted store the Cron screen edits,
+/// exposed model-facing. di.dart adapts this onto the UI-free cron
+/// bridge (see services/cron_control.dart) the tool executor depends
+/// on; that file documents the seam contract.
+///
+/// Session separation is enforced on create: a chat-action job created
+/// from a conversation defaults its fire target to THAT conversation, so
+/// recurring answers land exactly where the user asked — never in
+/// another chat's history. `chatSessionId: ""` (or a session-less caller)
+/// gets the editor's "new chat per fire" behavior instead.
+class CronControlLogic {
+  CronControlLogic({
+    required this.controller,
+    required this.readState,
+    required this.runNowJob,
+    required this.readStandby,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
+
+  /// The persisted-store controller (public mutations only: saveJob /
+  /// toggleJob / setEnabled / removeJob).
+  final CronJobsController controller;
+
+  /// Live cron state read (Notifier.state is protected — observe only).
+  final CronState Function() readState;
+
+  /// "Run now" probe of the scheduler service (bookkeeping included).
+  final Future<CronDispatchResult> Function(CronJob job) runNowJob;
+
+  /// Whether assistant standby is on (the honest hint for the model).
+  final bool Function() readStandby;
+
+  final DateTime Function() _now;
+
+  /// Model-facing overview: master switch, standby and every job row.
+  Future<Map<String, dynamic>> list() async {
+    final CronState state = readState();
+    return <String, dynamic>{
+      'ok': true,
+      'master': state.enabled,
+      'standby': readStandby(),
+      'jobs': <Map<String, dynamic>>[
+        for (final CronJob job in state.jobs) _row(job),
+      ],
+    };
+  }
+
+  /// Creates (or replaces by explicit name) one job from the normalized
+  /// tool spec (see CronControlBridge.create in services/cron_control.dart).
+  /// Never throws: every refusal is the returned map's `error`.
+  Future<Map<String, dynamic>> create(
+    Map<String, dynamic> spec,
+    String? sessionId,
+  ) async {
+    final String expression = spec['expression']?.toString().trim() ?? '';
+    if (expression.isEmpty) {
+      return const <String, dynamic>{
+        'ok': false,
+        'error': 'expression is required',
+      };
+    }
+    try {
+      CronExpression.parse(expression);
+    } on CronFormatException catch (e) {
+      return <String, dynamic>{
+        'ok': false,
+        'error': 'invalid expression "$expression": ${e.message}',
+      };
+    }
+    final CronActionKind action = cronActionKindFromName(
+      spec['action']?.toString(),
+    );
+    final String prompt = spec['prompt']?.toString().trim() ?? '';
+    // Chat-action target resolution (session separation): explicit string
+    // wins ("" = new chat per fire); omitted = the CALLING chat; a
+    // session-less caller degrades to a new chat per fire.
+    final String target;
+    final Object? rawTarget = spec['chatSessionId'];
+    if (rawTarget is String) {
+      target = rawTarget.trim();
+    } else {
+      final String caller = (sessionId ?? '').trim();
+      target = caller.isEmpty ? '' : caller;
+    }
+    final String wantedName = spec['name']?.toString().trim() ?? '';
+    CronJob? existing;
+    if (wantedName.isNotEmpty) {
+      for (final CronJob job in readState().jobs) {
+        if (job.name == wantedName) {
+          existing = job;
+          break;
+        }
+      }
+    }
+    final String name = wantedName.isNotEmpty
+        ? wantedName
+        : 'job-${newId().substring(0, 8)}';
+    final String notifText = spec['notifText']?.toString() ?? '';
+    final CronJob job = CronJob(
+      id: existing?.id ?? newId(),
+      name: name,
+      expression: expression,
+      action: action,
+      agentPrompt: prompt,
+      chatSessionId: action == CronActionKind.chat ? target : '',
+      notifTitle: spec['notifTitle']?.toString() ?? '',
+      notifText: notifText.isNotEmpty ? notifText : prompt,
+      enabled: spec['enabled'] is bool ? spec['enabled'] as bool : true,
+      createdAtMs: existing?.createdAtMs ?? _now().millisecondsSinceEpoch,
+    );
+    await controller.saveJob(job);
+    final CronJob saved = _byId(job.id) ?? job;
+    return <String, dynamic>{
+      ..._row(saved),
+      'ok': true,
+      'replaced': existing != null,
+      'hint': saved.nextRunAtMs == null
+          ? 'the schedule never fires (invalid expression)'
+          : 'next fire: ${CronControlLogic._format(saved.nextRunAtMs!)} — '
+                'verify with cron_list; the fire needs the app running '
+                '(background standby keeps it alive)',
+    };
+  }
+
+  /// Enables/pauses one job by id or exact name.
+  Future<Map<String, dynamic>> toggle(String idOrName, bool enabled) async {
+    final CronJob? job = _resolve(idOrName);
+    if (job == null) {
+      return <String, dynamic>{
+        'ok': false,
+        'error': 'no scheduled task matches "$idOrName"',
+      };
+    }
+    await controller.toggleJob(job.id, enabled);
+    return <String, dynamic>{
+      ..._row(job.copyWith(enabled: enabled)),
+      'ok': true,
+    };
+  }
+
+  /// The master switch: pauses/resumes every job at once.
+  Future<Map<String, dynamic>> setMaster(bool enabled) async {
+    await controller.setEnabled(enabled);
+    return <String, dynamic>{'ok': true, 'master': enabled};
+  }
+
+  /// Deletes one job (and its history rows) by id or exact name.
+  Future<Map<String, dynamic>> remove(String idOrName) async {
+    final CronJob? job = _resolve(idOrName);
+    if (job == null) {
+      return <String, dynamic>{
+        'ok': false,
+        'error': 'no scheduled task matches "$idOrName"',
+      };
+    }
+    await controller.removeJob(job.id);
+    return <String, dynamic>{'ok': true, 'deleted': job.name};
+  }
+
+  /// Fires one job now (schedule untouched — the manual probe).
+  Future<Map<String, dynamic>> runNow(String idOrName) async {
+    final CronJob? job = _resolve(idOrName);
+    if (job == null) {
+      return <String, dynamic>{
+        'ok': false,
+        'error': 'no scheduled task matches "$idOrName"',
+      };
+    }
+    final CronDispatchResult result = await runNowJob(job);
+    return <String, dynamic>{
+      'ok': result.ok,
+      'name': job.name,
+      'detail': result.detail,
+    };
+  }
+
+  CronJob? _resolve(String idOrName) {
+    final String key = idOrName.trim();
+    if (key.isEmpty) return null;
+    CronJob? byName;
+    for (final CronJob job in readState().jobs) {
+      if (job.id == key) return job;
+      if (job.name == key) byName = job;
+    }
+    return byName;
+  }
+
+  CronJob? _byId(String id) {
+    for (final CronJob job in readState().jobs) {
+      if (job.id == id) return job;
+    }
+    return null;
+  }
+
+  /// The model-facing job row (subset of the editor's fields).
+  Map<String, dynamic> _row(CronJob job) => <String, dynamic>{
+    'id': job.id,
+    'name': job.name,
+    'expression': job.expression,
+    'action': job.action.name,
+    'enabled': job.enabled,
+    if (job.chatSessionId.isNotEmpty) 'chatSessionId': job.chatSessionId,
+    if (job.nextRunAtMs != null)
+      'nextRunAt': CronControlLogic._format(job.nextRunAtMs!),
+    if (job.lastRunAtMs != null)
+      'lastRunAt': CronControlLogic._format(job.lastRunAtMs!),
+    if (job.lastResult.isNotEmpty) 'lastResult': job.lastResult,
+    'lastResultOk': job.lastResultOk,
+  };
+
+  /// Compact fixed-format time (locale-independent): `yyyy-MM-dd HH:mm`.
+  static String _format(int millisecondsSinceEpoch) {
+    final DateTime t = DateTime.fromMillisecondsSinceEpoch(
+      millisecondsSinceEpoch,
+    );
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.year.toString().padLeft(4, '0')}-${two(t.month)}-'
+        '${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
   }
 }
 

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../di.dart';
 import '../../l10n/app_strings.dart';
 import '../../models/cron_job.dart';
-import '../../models/models.dart' show ChatSummary, newId;
+import '../../models/models.dart' show AppSettings, ChatSummary, newId;
 import '../../services/cron_scheduler.dart' show CronDispatchResult;
 import '../theme.dart';
 import '../widgets/app_message.dart';
@@ -120,6 +120,31 @@ class CronJobsScreen extends ConsumerWidget {
                 value: state.enabled,
                 onChanged: (bool value) =>
                     ref.read(cronJobsProvider.notifier).setEnabled(value),
+              ),
+            ),
+            // v1.67.0 — the standby that keeps this scheduler alive in the
+            // background: same toggle as Settings (one source of truth),
+            // applied to the foreground service by the HomeShell listener.
+            Card(
+              child: SwitchListTile(
+                key: const Key('cron-standby-switch'),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                title: Text(strings.standbyToggleTitle),
+                subtitle: Text(
+                  strings.standbyToggleSubtitle,
+                  style: TextStyle(fontSize: 12, color: palette.muted),
+                ),
+                value: ref.watch(
+                  settingsProvider.select(
+                    (AppSettings s) => s.backgroundStandby,
+                  ),
+                ),
+                onChanged: (bool value) {
+                  final AppSettings current = ref.read(settingsProvider);
+                  ref
+                      .read(settingsProvider.notifier)
+                      .update(current.copyWith(backgroundStandby: value));
+                },
               ),
             ),
             Text(

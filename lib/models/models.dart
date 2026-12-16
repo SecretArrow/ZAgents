@@ -1045,6 +1045,10 @@ class AppSettings {
     this.runUntilDone = true,
     this.planFirst = true,
     this.runInBackground = true,
+    // v1.67.0 — assistant standby: keep the process (foreground service
+    // + wake lock) alive BETWEEN runs so the cron scheduler keeps firing
+    // on time while the app sits in the background with the screen off.
+    this.backgroundStandby = false,
     this.askRandomUa = true,
     this.autoTitle = true,
     this.appLockEnabled = false,
@@ -1116,6 +1120,14 @@ class AppSettings {
   /// Keep the agent task running when the user leaves the app (Android
   /// foreground service + wake lock + progress notification).
   final bool runInBackground;
+
+  /// v1.67.0 — assistant standby: when true, the app keeps a persistent
+  /// foreground-service hold (with a standby notification) BETWEEN agent
+  /// runs, so Android cannot freeze the process and the cron scheduler
+  /// keeps firing its jobs on time while the app is minimized or the
+  /// screen is off. Off by default (battery-friendliness); toggled from
+  /// Settings and the Cron screen, re-applied at every boot.
+  final bool backgroundStandby;
 
   /// When true (default) tapping "New chat" offers a dialog asking whether
   /// the embedded browser should switch to a different, randomly picked
@@ -1268,6 +1280,7 @@ class AppSettings {
     bool? runUntilDone,
     bool? planFirst,
     bool? runInBackground,
+    bool? backgroundStandby,
     bool? askRandomUa,
     bool? autoTitle,
     bool? appLockEnabled,
@@ -1305,6 +1318,7 @@ class AppSettings {
     runUntilDone: runUntilDone ?? this.runUntilDone,
     planFirst: planFirst ?? this.planFirst,
     runInBackground: runInBackground ?? this.runInBackground,
+    backgroundStandby: backgroundStandby ?? this.backgroundStandby,
     askRandomUa: askRandomUa ?? this.askRandomUa,
     autoTitle: autoTitle ?? this.autoTitle,
     appLockEnabled: appLockEnabled ?? this.appLockEnabled,
@@ -1348,6 +1362,7 @@ class AppSettings {
     'runUntilDone': runUntilDone,
     'planFirst': planFirst,
     'runInBackground': runInBackground,
+    'backgroundStandby': backgroundStandby,
     'askRandomUa': askRandomUa,
     'autoTitle': autoTitle,
     'appLockEnabled': appLockEnabled,
@@ -1388,6 +1403,7 @@ class AppSettings {
       runUntilDone: json['runUntilDone'] as bool? ?? true,
       planFirst: json['planFirst'] as bool? ?? true,
       runInBackground: json['runInBackground'] as bool? ?? true,
+      backgroundStandby: json['backgroundStandby'] as bool? ?? false,
       askRandomUa: json['askRandomUa'] as bool? ?? true,
       autoTitle: json['autoTitle'] as bool? ?? true,
       appLockEnabled: json['appLockEnabled'] as bool? ?? false,
@@ -1476,6 +1492,8 @@ class AppSettings {
       runUntilDone: runUntilDone,
       planFirst: planFirst,
       runInBackground: runInBackground,
+      // v1.67.0 — forwarded per the RULE above.
+      backgroundStandby: backgroundStandby,
       askRandomUa: askRandomUa,
       autoTitle: autoTitle,
       appLockEnabled: appLockEnabled,

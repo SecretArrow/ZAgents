@@ -4,6 +4,64 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.67.0 — the real assistant: visible browsing, background standby, self-scheduled tasks
+
+Three gaps kept ZAgents from behaving like an actual assistant, and all
+three close together:
+
+* **The AI's browsing is now ALWAYS visible.** The agent's browser tool
+  calls without an explicit `context` used to land in an anonymous
+  per-chat slot the Live Browser screen never showed — so the user
+  opened that screen to a blank page while the AI browsed invisibly
+  (the exact "why is it empty every time I open it" report). The
+  executor now routes those calls to the chat's **live named context**
+  — the persistent, auto-provisioned, hibernating session the Live
+  Browser screen attaches to: headless while the screen is closed, and
+  the moment the user opens it they land on the page the agent is
+  actually driving. Explicit contexts (a second login via
+  `browser_context_create`), subagent worker pins, session-less
+  callers and single-engine builds keep their old routing; the system
+  prompt now teaches the model that the live session IS its default
+  browsing surface.
+* **Assistant standby** (new `AppSettings.backgroundStandby`, off by
+  default): one long-lived foreground-service hold that survives
+  BETWEEN agent runs, so Android can no longer freeze the process and
+  the cron scheduler keeps firing on time while the app is minimized
+  or the screen is off. The service boots in a dedicated STANDBY mode —
+  the Android 14+ `specialUse` foreground type with the declared subtype
+  ("assistant standby"), because the `dataSync` type agent runs use is
+  capped at ~6 h/day on Android 15 and could never carry a 24/7 standby;
+  once the service has run standby once it never downgrades while the
+  standby still holds. It refcounts with the per-run holds (a run's
+  step text owns the notification while it holds; the standby heals
+  after), shows an informational notification ("Schedules armed · N
+  active · next HH:MM") refreshed every 10 minutes — which also
+  re-arms the native wake lock's 2-hour safety valve — and is applied
+  idempotently at boot and through ONE listener (HomeShell) so every
+  writer (Settings, the Cron screen, a backup restore) converges.
+  Toggle: Settings → "Keep ZAgents alive in the background", or the
+  same switch on the Cron screen.
+* **The AI manages its own cron jobs** — five new tools
+  (`cron_list`, `cron_create`, `cron_toggle`, `cron_delete`,
+  `cron_run_now`) wired through a UI-free `CronControlBridge` onto the
+  same persisted store the Cron screen edits. Ask "every day at 7 give
+  me the weather" and the model creates the job itself, verifies it
+  with `cron_list` and tells you the next fire time. Session separation
+  is in the contract: a chat-action job created from a conversation
+  defaults its target to THAT conversation (`chatSessionId: ""` keeps
+  the editor's new-chat-per-fire behavior), the telegram action stays
+  editor-only so bot tokens never ride in chat transcripts, and the
+  headless **agent action now gets a per-job workspace**
+  (`sessions/cron-<jobId>/`) — stable across fires, never mixed with
+  any chat's files or another job's.
+
+New tests pin all three: the live-default routing (per-chat rows,
+explicit-context wins, subagent/session-less/single-engine escapes),
+the standby refcount against the real method channel, the
+`CronControlLogic` store contract (replace-by-name, session-separation
+defaults, honest errors) and the executor half (validation, bridge
+forwarding, automation-off refusals).
+
 ## v1.66.0 — the silence sentence: a 2-second pause is the end of the utterance
 
 The voice call's ears were the platform's mood: when an utterance "ended"

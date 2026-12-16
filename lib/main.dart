@@ -69,6 +69,11 @@ Future<void> main() async {
     UncontrolledProviderScope(container: container, child: const ZAgentsApp()),
   );
   unawaited(container.read(cronSchedulerProvider).start());
+  // v1.67.0 — assistant standby: apply the persistent background hold at
+  // boot when the user turned it on (Settings → "Keep ZAgents alive in
+  // the background"), so cron jobs keep firing on time even before the
+  // UI settles.
+  unawaited(container.read(standbyServiceProvider).apply());
 }
 
 /// v1.49.0 — keeps EVERY screen, dialog, bottom sheet, drawer and

@@ -25,6 +25,9 @@ import android.os.PowerManager
  * Contract (driven from Dart over the "zagents/background" MethodChannel):
  *  - ACTION_START  : create the channel, go foreground, acquire a partial
  *                    wake lock so the CPU keeps working with the screen off.
+ *  - ACTION_START_STANDBY (v1.67.0): same, but in specialUse mode (the
+ *                    between-runs "assistant standby" hold that keeps cron
+ *                    jobs firing; dataSync is time-quota-capped on Android 15).
  *  - ACTION_UPDATE : replace the notification text (current agent step).
  *  - ACTION_STOP   : release everything and stop the service.
  */
@@ -39,6 +42,10 @@ class ZAgentsForegroundService : Service() {
         const val ACTION_START_SESSION = "com.secretarrow.zagents.action.START_SESSION"
         const val ACTION_UPDATE_SESSION = "com.secretarrow.zagents.action.UPDATE_SESSION"
         const val ACTION_STOP_SESSION = "com.secretarrow.zagents.action.STOP_SESSION"
+        // v1.67.0: assistant standby start — same foreground service, but
+        // started in specialUse mode (Android 14+) so the Android 15
+        // ~6 h/day dataSync quota can never stop a 24/7 standby.
+        const val ACTION_START_STANDBY = "com.secretarrow.zagents.action.START_STANDBY"
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
         const val EXTRA_SESSION_ID = "sessionId"
@@ -52,6 +59,11 @@ class ZAgentsForegroundService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+
+    /// v1.67.0 — true once the service was started in STANDBY mode: every
+    /// re-foreground (progress updates included) keeps the specialUse type
+    /// so the Android 15 dataSync time quota never applies to a standby.
+    private var standbyMode = false
 
     /// sessionId -> notification id, alive for the service lifetime.
     private val sessionNotifIds = LinkedHashMap<String, Int>()
@@ -91,17 +103,7 @@ class ZAgentsForegroundService : Service() {
             ACTION_UPDATE -> {
                 val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
                 if (text.isNotEmpty()) {
-                    notification(text).let {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            startForeground(
-                                NOTIFICATION_ID,
-                                it,
-                                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-                            )
-                        } else {
-                            startForeground(NOTIFICATION_ID, it)
-                        }
-                    }
+                    startForegroundTyped(notification(text))
                 }
                 // Reliability (v1.28.0): every progress step re-arms the
                 // wake lock. With a non-reference-counted lock this simply
@@ -111,20 +113,19 @@ class ZAgentsForegroundService : Service() {
                 acquireWakeLock()
             }
             else -> {
-                // ACTION_START (also the default when the intent is null).
+                // ACTION_START / ACTION_START_STANDBY (also the default when
+                // the intent is null). v1.67.0: the standby variant enters
+                // specialUse mode (Android 14+); plain runs stay dataSync.
+                // STICKY: once the service ran for a standby it keeps the
+                // specialUse type for its whole life — a later plain run
+                // must never DOWNGRADE the type while the standby still
+                // holds (Android 15's ~6 h/day dataSync quota would then
+                // silently kill the overnight standby).
+                standbyMode = standbyMode || intent?.action == ACTION_START_STANDBY
                 val title = intent?.getStringExtra(EXTRA_TITLE)
                     ?: getString(R.string.app_name)
-                val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
-                val notif = notification(title, text)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notif,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notif)
-                }
+                val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
+                startForegroundTyped(notification(title, text))
                 acquireWakeLock()
             }
         }
@@ -206,6 +207,28 @@ class ZAgentsForegroundService : Service() {
             }
         }
         sessionNotifIds.clear()
+    }
+
+    /// v1.67.0 — startForeground with the type the service is running in:
+    /// specialUse for a standby start on Android 14+ (no ~6 h/day quota,
+    /// unlike dataSync on Android 15), dataSync for everything else, plain
+    /// below Android 10.
+    private fun startForegroundTyped(notif: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && standbyMode) {
+            startForeground(
+                NOTIFICATION_ID,
+                notif,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notif,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notif)
+        }
     }
 
     private fun notification(title: String, text: String = ""): Notification {

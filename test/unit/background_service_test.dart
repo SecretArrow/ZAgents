@@ -170,4 +170,123 @@ void main() {
       expect(service.activeSessionIds, isEmpty);
     },
   );
+
+  // -- v1.67.0: assistant standby (the between-runs keep-alive) ----------
+
+  group('standby (v1.67.0)', () {
+    test('standby alone starts, updates and stops the service', () async {
+      final List<MethodCall> calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+            calls.add(call);
+            return true;
+          });
+
+      final BackgroundRunService service = BackgroundRunService();
+      expect(service.standbyActive, isFalse);
+
+      await service.startStandby(title: 'ZAgents standby', text: 'armed');
+      expect(service.standbyActive, isTrue);
+      expect(service.isActive, isTrue);
+      // The FIRST notification this app posts asks for POST_NOTIFICATIONS
+      // exactly once, then boots the service in STANDBY mode (the Android
+      // 14+ specialUse type — not the run's dataSync).
+      expect(calls.first.method, 'requestNotificationPermission');
+      expect(calls[1].method, 'startStandby');
+      expect(calls[1].arguments['title'], 'ZAgents standby');
+
+      await service.updateStandby('next: 07:00');
+      expect(calls.last.method, 'update');
+      expect(calls.last.arguments['text'], 'next: 07:00');
+
+      await service.stopStandby();
+      expect(service.standbyActive, isFalse);
+      expect(service.isActive, isFalse);
+      expect(calls.last.method, 'stop');
+    });
+
+    test('standby keeps the service up between runs (refcount)', () async {
+      final List<MethodCall> calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+            calls.add(call);
+            return true;
+          });
+
+      final BackgroundRunService service = BackgroundRunService();
+      await service.startStandby(title: 'standby', text: 'armed');
+
+      // A run starts on top of the standby hold — no second service start
+      // (the refcount lives Dart-side).
+      await service.start(title: 'run', text: 'Processing…');
+      expect(
+        calls.where((MethodCall c) => c.method == 'start'),
+        isEmpty,
+        reason: 'the run only refcounts — the service is already up',
+      );
+
+      // The run's step text owns the notification while it holds.
+      await service.updateStandby('standby text must be suppressed');
+      expect(
+        calls.where((MethodCall c) => c.method == 'update'),
+        isEmpty,
+        reason: 'a running task owns the notification text',
+      );
+
+      // The run ends — the STANDBY hold keeps the native service alive.
+      await service.stop();
+      expect(service.isActive, isTrue);
+      expect(service.standbyActive, isTrue);
+
+      // Now the standby text owns the notification again.
+      await service.updateStandby('next: 07:00');
+      expect(calls.last.method, 'update');
+      expect(calls.last.arguments['text'], 'next: 07:00');
+
+      // Releasing the standby (setting off) is what actually stops it.
+      await service.stopStandby();
+      expect(service.isActive, isFalse);
+      expect(calls.last.method, 'stop');
+    });
+
+    test('standby off while a run holds: service stops only with the run',
+        () async {
+      final List<MethodCall> calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+            calls.add(call);
+            return true;
+          });
+
+      final BackgroundRunService service = BackgroundRunService();
+      await service.startStandby(title: 'standby', text: 'armed');
+      await service.start(title: 'run', text: 'Processing…');
+
+      // User turns standby OFF mid-run: the hold releases, the run keeps
+      // the native service up…
+      await service.stopStandby();
+      expect(service.isActive, isTrue);
+      expect(calls.where((MethodCall c) => c.method == 'stop'), isEmpty);
+
+      // …and the run's own stop ends the service.
+      await service.stop();
+      expect(service.isActive, isFalse);
+      expect(calls.last.method, 'stop');
+    });
+
+    test('standby calls are idempotent and safe without a platform', () async {
+      // No mock handler → MissingPluginException, swallowed like start().
+      final BackgroundRunService service = BackgroundRunService();
+      await service.startStandby(title: 't', text: 'x');
+      expect(service.isActive, isFalse); // platform refused
+      expect(service.standbyActive, isTrue); // hold still tracked Dart-side
+
+      // Idempotent: a second start is a no-op even here.
+      await service.startStandby(title: 't', text: 'x');
+      await service.updateStandby('x'); // skipped: service inactive
+      await service.stopStandby();
+      await service.stopStandby(); // second release is a no-op
+      expect(service.standbyActive, isFalse);
+    });
+  });
 }

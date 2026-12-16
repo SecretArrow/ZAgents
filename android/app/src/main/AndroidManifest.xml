@@ -5,6 +5,11 @@
          process (Dart agent loop + headless WebView) alive off-screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- v1.67.0 — assistant standby: the between-runs keep-alive runs as a
+         specialUse FGS. Android 15 caps dataSync services at ~6 h/day,
+         which would silently kill a 24/7 standby; specialUse has no time
+         cap and the declared subtype below states the honest use. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Background reliability (v1.28.0, hardened v1.54.1): the app never
@@ -60,11 +65,20 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <!-- Keeps the agent loop alive while the app is backgrounded. -->
+        <!-- Keeps the agent loop alive while the app is backgrounded.
+             v1.67.0: specialUse joins dataSync — agent RUNS keep using
+             dataSync (bounded jobs), while the assistant STANDBY (the
+             persistent between-runs hold that keeps cron jobs firing on
+             time) starts the service in specialUse mode so the Android 15
+             6-hour dataSync quota can never stop it. -->
         <service
             android:name=".ZAgentsForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync"/>
+            android:foregroundServiceType="dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Assistant standby: keeps the user's scheduled automation (cron jobs) firing on time while the app is in the background."/>
+        </service>
         <!-- Local AI (v1.51.0): dedicated foreground service hosting the
              bundled llama.cpp llama-server binary (libllamaserver.so, run
              from nativeLibraryDir). dataSync = long-running local data

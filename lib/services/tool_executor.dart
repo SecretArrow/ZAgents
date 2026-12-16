@@ -4,6 +4,7 @@ import 'dart:io';
 import '../models/models.dart';
 import 'browser_automation.dart';
 import 'browser_session_isolation.dart';
+import 'cron_control.dart';
 import 'device_shell.dart';
 import 'file_system_service.dart';
 import 'js_runtime.dart';
@@ -61,6 +62,7 @@ class ToolExecutor {
     this.deviceStatus,
     this.bundledSkills,
     this.liveBrowser,
+    this.cron,
   });
 
   final BrowserAutomation browser;
@@ -130,8 +132,33 @@ class ToolExecutor {
   /// an honest "unavailable" instead of crashing.
   final LiveBrowserBridge? liveBrowser;
 
+  /// v1.67.0 — the scheduled-tasks seam behind `cron_list` /
+  /// `cron_create` / `cron_toggle` / `cron_delete`: the AI manages the
+  /// app's cron jobs (its own reminders and recurring work) through the
+  /// same persisted store the Cron screen edits. Nullable so legacy
+  /// tests and cron-less builds keep working; the tools then answer
+  /// with an honest "unavailable" instead of crashing.
+  final CronControlBridge? cron;
+
   /// Cached root-availability outcome (null = not probed yet).
   bool? _rootAvailable;
+
+  /// The interactive browser tools whose `context` defaults to the chat's
+  /// live session (v1.67.0) — the surface the Live Browser screen shows.
+  static const Set<String> _liveDefaultTools = <String>{
+    'browser_navigate',
+    'browser_click',
+    'browser_type',
+    'browser_scroll',
+    'browser_screenshot',
+    'browser_extract_text',
+    'run_js',
+  };
+
+  /// The chat's live browser session — the named context the Live Browser
+  /// screen attaches to and the agent's DEFAULT browsing surface (v1.67.0
+  /// routing). Mirrors ContextualBrowserAutomation._liveContextName.
+  static const String _liveContextName = 'live';
 
   static const Set<String> _browserTools = <String>{
     'browser_navigate',
@@ -160,6 +187,26 @@ class ToolExecutor {
         (browserContext == null || browserContext.isEmpty)
         ? browser
         : browser.withContext(browserContext);
+    // v1.67.0 — the chat's DEFAULT browsing surface IS the live session.
+    // The agent's interactive browser calls (no explicit "context") used
+    // to land in an anonymous per-chat slot the Live Browser screen never
+    // showed, so the user opening it found a blank page while the AI
+    // browsed invisibly. Now every such call is routed to the chat's
+    // 'live' named context (auto-provisioned, hibernating, persistent):
+    // headless while the screen is closed — the user opening the Live
+    // Browser lands on the page the agent is actually driving. Only the
+    // MAIN chat loop qualifies: subagent pins ([browserContext]) and
+    // legacy/cron callers without a session keep their old routing.
+    if (_liveDefaultTools.contains(name) &&
+        (browserContext == null || browserContext.isEmpty) &&
+        sessionId != null &&
+        sessionId.isNotEmpty &&
+        _contextManager != null) {
+      final String ctx = args['context']?.toString().trim() ?? '';
+      if (ctx.isEmpty) {
+        args = <String, dynamic>{...args, 'context': _liveContextName};
+      }
+    }
     // v1.64.0 — the AI works IN the live browser session, never opens it:
     // an operation that targets the chat's 'live' named context keeps the
     // wheel on the AI while the screen is closed, so the user opening the
@@ -194,6 +241,16 @@ class ToolExecutor {
           return await _liveStatus(sessionId);
         case 'browser_live_control':
           return await _liveControl(args, sessionId);
+        case 'cron_list':
+          return await _cronList();
+        case 'cron_create':
+          return await _cronCreate(args, sessionId);
+        case 'cron_toggle':
+          return await _cronToggle(args);
+        case 'cron_delete':
+          return await _cronDelete(args);
+        case 'cron_run_now':
+          return await _cronRunNow(args);
         case 'browser_navigate':
           return await _navigate(args, sessionId, browserApi);
         case 'browser_click':
@@ -646,6 +703,220 @@ class ToolExecutor {
       llmOutput: jsonEncode(result),
       displayText: 'live browser: $action',
     );
+  }
+
+  // -- v1.67.0: scheduled tasks (the AI manages its own cron jobs) -------
+
+  /// Honest answer for the scheduled-task tools when this build carries no
+  /// cron bridge (legacy tests, cron-less setups).
+  ToolResult _cronUnavailable(String tool) => ToolResult(
+    ok: false,
+    llmOutput:
+        '$tool: scheduled tasks are unavailable in this build '
+        '(no cron bridge is wired).',
+  );
+
+  /// The action kinds `cron_create` accepts. Telegram needs bot credentials
+  /// the chat transcript should never carry — that kind stays in the
+  /// job editor screen.
+  static const Set<String> _cronToolActions = <String>{
+    'chat',
+    'notification',
+    'agent',
+  };
+
+  /// `cron_list` — the scheduled-task overview the model reasons about:
+  /// master switch, standby and every job with its schedule and outcome.
+  Future<ToolResult> _cronList() async {
+    final CronControlBridge? bridge = cron;
+    if (bridge == null) return _cronUnavailable('cron_list');
+    final Map<String, dynamic> overview = await bridge.list();
+    final Object? jobs = overview['jobs'];
+    return ToolResult(
+      ok: true,
+      llmOutput: jsonEncode(overview),
+      displayText: jobs is List ? 'cron: ${jobs.length} jobs' : 'cron',
+    );
+  }
+
+  /// `cron_create` — creates (or replaces by name) a scheduled job. The
+  /// chat action defaults to the CALLING conversation, so recurring answers
+  /// land in the same chat the user asked in (never another chat's
+  /// history); `chatSessionId: ""` asks for a fresh chat per fire.
+  Future<ToolResult> _cronCreate(
+    Map<String, dynamic> args,
+    String? sessionId,
+  ) async {
+    final CronControlBridge? bridge = cron;
+    if (bridge == null) return _cronUnavailable('cron_create');
+    if (!isAutomationEnabled()) {
+      return const ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_create: automation is disabled in Settings — scheduled '
+            'tasks cannot be created until it is enabled.',
+      );
+    }
+    final String expression = args['expression']?.toString().trim() ?? '';
+    if (expression.isEmpty) {
+      return const ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_create: "expression" is required — a 5-field cron '
+            'expression (minute hour day-of-month month day-of-week) or an '
+            '@shortcut (@hourly, @daily, @weekly, @monthly, @yearly).',
+      );
+    }
+    final String action =
+        (args['action']?.toString() ?? 'chat').trim().toLowerCase();
+    if (!_cronToolActions.contains(action)) {
+      return ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_create: unknown action "$action" — use "chat", '
+            '"notification" or "agent" (telegram jobs are edited in the '
+            'Cron screen).',
+      );
+    }
+    final String prompt = args['prompt']?.toString().trim() ?? '';
+    if ((action == 'chat' || action == 'agent') && prompt.isEmpty) {
+      return ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_create: "prompt" is required for the "$action" action '
+            '(the command text the scheduled run executes).',
+      );
+    }
+    final Object? chatSessionIdRaw = args['chatSessionId'];
+    final Map<String, dynamic> spec = <String, dynamic>{
+      'name': args['name']?.toString().trim() ?? '',
+      'expression': expression,
+      'action': action,
+      'prompt': prompt,
+      // Null = the calling chat (the default); '' = new chat per fire.
+      'chatSessionId': chatSessionIdRaw,
+      'notifTitle': args['notifTitle']?.toString() ?? '',
+      'notifText': args['notifText']?.toString() ?? '',
+      'enabled': args['enabled'] is bool ? args['enabled'] as bool : true,
+    };
+    final Map<String, dynamic> result = await bridge.create(spec, sessionId);
+    return ToolResult(
+      ok: result['ok'] == true,
+      llmOutput: jsonEncode(result),
+      displayText: result['ok'] == true
+          ? 'cron +${result['name']}'
+          : 'cron create rejected',
+    );
+  }
+
+  /// `cron_toggle` — pauses/resumes one job (by id or unique name), or
+  /// the master switch when `master: true`.
+  Future<ToolResult> _cronToggle(Map<String, dynamic> args) async {
+    final CronControlBridge? bridge = cron;
+    if (bridge == null) return _cronUnavailable('cron_toggle');
+    if (!isAutomationEnabled()) {
+      return const ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_toggle: automation is disabled in Settings — scheduled '
+            'tasks cannot be changed until it is enabled.',
+      );
+    }
+    final bool? enabled =
+        args['enabled'] is bool ? args['enabled'] as bool : null;
+    if (enabled == null) {
+      return const ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_toggle: "enabled" (true/false) is required — pass '
+            'false to pause the job, true to resume it.',
+      );
+    }
+    if (args['master'] == true) {
+      final Map<String, dynamic> result = await bridge.setMaster(enabled);
+      return ToolResult(
+        ok: result['ok'] == true,
+        llmOutput: jsonEncode(result),
+        displayText: 'cron master: $enabled',
+      );
+    }
+    final String target = _cronTarget(args);
+    if (target.isEmpty) {
+      return const ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_toggle: pass "name" (or "id") of the job to toggle, '
+            'or "master": true for the global switch.',
+      );
+    }
+    final Map<String, dynamic> result = await bridge.toggle(target, enabled);
+    return ToolResult(
+      ok: result['ok'] == true,
+      llmOutput: jsonEncode(result),
+      displayText: 'cron: $target $enabled',
+    );
+  }
+
+  /// `cron_delete` — removes one job by id or unique name.
+  Future<ToolResult> _cronDelete(Map<String, dynamic> args) async {
+    final CronControlBridge? bridge = cron;
+    if (bridge == null) return _cronUnavailable('cron_delete');
+    if (!isAutomationEnabled()) {
+      return const ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_delete: automation is disabled in Settings — scheduled '
+            'tasks cannot be changed until it is enabled.',
+      );
+    }
+    final String target = _cronTarget(args);
+    if (target.isEmpty) {
+      return const ToolResult(
+        ok: false,
+        llmOutput: 'cron_delete: pass "name" (or "id") of the job.',
+      );
+    }
+    final Map<String, dynamic> result = await bridge.remove(target);
+    return ToolResult(
+      ok: result['ok'] == true,
+      llmOutput: jsonEncode(result),
+      displayText: 'cron −$target',
+    );
+  }
+
+  /// `cron_run_now` — fires one job immediately as a probe (schedule and
+  /// bookkeeping unchanged, next occurrence kept).
+  Future<ToolResult> _cronRunNow(Map<String, dynamic> args) async {
+    final CronControlBridge? bridge = cron;
+    if (bridge == null) return _cronUnavailable('cron_run_now');
+    if (!isAutomationEnabled()) {
+      return const ToolResult(
+        ok: false,
+        llmOutput:
+            'cron_run_now: automation is disabled in Settings — the job '
+            'cannot be fired until it is enabled.',
+      );
+    }
+    final String target = _cronTarget(args);
+    if (target.isEmpty) {
+      return const ToolResult(
+        ok: false,
+        llmOutput: 'cron_run_now: pass "name" (or "id") of the job.',
+      );
+    }
+    final Map<String, dynamic> result = await bridge.runNow(target);
+    return ToolResult(
+      ok: result['ok'] == true,
+      llmOutput: jsonEncode(result),
+      displayText: 'cron run: $target',
+    );
+  }
+
+  /// The job selector of the cron tools: the explicit id, else the name.
+  String _cronTarget(Map<String, dynamic> args) {
+    final String id = args['id']?.toString().trim() ?? '';
+    if (id.isNotEmpty) return id;
+    return args['name']?.toString().trim() ?? '';
   }
 
   Future<ToolResult> _click(

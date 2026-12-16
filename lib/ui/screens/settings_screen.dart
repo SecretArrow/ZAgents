@@ -92,6 +92,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     bool? runUntilDone,
     bool? planFirst,
     bool? runInBackground,
+    bool? backgroundStandby,
     bool? askRandomUa,
     bool? autoTitle,
     bool? appLockEnabled,
@@ -119,6 +120,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             runUntilDone: runUntilDone,
             planFirst: planFirst,
             runInBackground: runInBackground,
+            backgroundStandby: backgroundStandby,
             askRandomUa: askRandomUa,
             autoTitle: autoTitle,
             appLockEnabled: appLockEnabled,
@@ -608,6 +610,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     value: settings.runInBackground,
                     onChanged: (bool value) => _commit(runInBackground: value),
+                  ),
+                  // v1.67.0 — assistant standby: the persistent hold that
+                  // keeps cron firing on time while the app is minimized;
+                  // HomeShell's listener applies the change to the service.
+                  SwitchListTile(
+                    key: const Key('standby-switch'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(strings.standbyToggleTitle),
+                    subtitle: Text(
+                      strings.standbyToggleSubtitle,
+                      style: TextStyle(fontSize: 12, color: palette.muted),
+                    ),
+                    value: settings.backgroundStandby,
+                    onChanged: (bool value) =>
+                        _commit(backgroundStandby: value),
                   ),
                   SwitchListTile(
                     key: const Key('notify-on-done-switch'),

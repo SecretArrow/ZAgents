@@ -465,6 +465,7 @@ class ThrowingBrowserAutomation implements BrowserAutomation {
 class RecordingBackgroundRun implements BackgroundRun {
   final List<String> calls = <String>[];
   bool _active = false;
+  bool _standby = false;
 
   /// Recorded "task finished" notifications (v1.18.0).
   final List<String> doneNotifications = <String>[];
@@ -474,6 +475,39 @@ class RecordingBackgroundRun implements BackgroundRun {
 
   @override
   bool get isActive => _active;
+
+  /// v1.67.0 — recorded standby text (null while standby is off).
+  String? standbyText;
+
+  @override
+  bool get standbyActive => _standby;
+
+  @override
+  Future<void> startStandby({
+    required String title,
+    required String text,
+  }) async {
+    if (_standby) return;
+    _standby = true;
+    calls.add('startStandby:$title|$text');
+    standbyText = text;
+    _active = true;
+  }
+
+  @override
+  Future<void> updateStandby(String text) async {
+    if (!_standby) return;
+    calls.add('updateStandby:$text');
+    standbyText = text;
+  }
+
+  @override
+  Future<void> stopStandby() async {
+    if (!_standby) return;
+    _standby = false;
+    standbyText = null;
+    calls.add('stopStandby');
+  }
 
   @override
   Future<void> start({required String title, required String text}) async {

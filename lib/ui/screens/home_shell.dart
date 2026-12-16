@@ -160,6 +160,19 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     // the Live Browser screen is opened ONLY by the user — they watch
     // the AI drive the page the moment they do.
 
+    // v1.67.0 — assistant standby converges here: EVERY writer of the
+    // backgroundStandby toggle (Settings, the Cron screen, a backup
+    // restore) flows through this one listener, which applies the
+    // foreground-service hold/turn-down idempotently. The boot-time
+    // apply lives in main().
+    ref.listen<bool>(
+      settingsProvider.select((AppSettings s) => s.backgroundStandby),
+      (bool prev, bool next) {
+        if (prev == next) return;
+        unawaited(ref.read(standbyServiceProvider).apply());
+      },
+    );
+
     // v1.61.0 — the floating avatar companion rides ABOVE the whole
     // shell (app bar + chat + composer) as this Stack's last child;
     // when hidden it is a zero-size no-op. Routes pushed on top of the

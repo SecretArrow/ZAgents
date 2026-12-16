@@ -24,10 +24,39 @@ sejak v1.55.0 juga **OpenCode Serve**, server HTTP headless dari CLI agent
   | `browser_extract_text` | Ambil teks halaman untuk dianalisis |
   | `browser_live_status` (v1.64.0) | Laporan sesi Live Browser: layar terbuka?, siapa kemudi, sesi headless ada?, URL terakhir |
   | `browser_live_control` (v1.64.0) | AI ambil (`take`) / kembalikan (`release`) kemudi sesi live — bekerja walau layar tertutup; user membuka layar dan menonton AI bekerja |
+  | `cron_list` (v1.67.0) | Daftar semua tugas terjadwal: saklar master, standby, tiap job + jadwal + hasil terakhir |
+  | `cron_create` (v1.67.0) | Buat/ganti job cron — aksi chat (default ke CHAT INI), notifikasi, atau tugas agent headless |
+  | `cron_toggle` (v1.67.0) | Jeda/lanjutkan satu job (per nama/id) atau saklar master semua job |
+  | `cron_delete` (v1.67.0) | Hapus satu job terjadwal beserta riwayatnya |
+  | `cron_run_now` (v1.67.0) | Tembak satu job sekarang sebagai uji coba — jadwal berikutnya tidak berubah |
   | `run_js` | Eksekusi JavaScript di konteks halaman |
   | `read_file` / `write_file` | Baca/tulis file di folder dokumen aplikasi |
   | `node_run` | Jalankan JavaScript di runtime tersemat (require/fs/fetch) |
   | `node_install` / `node_remove` | Tambah/hapus package npm sesuai kebutuhan agent |
+- **Asisten yang nyata: live browser default, standby latar belakang, cron
+  dikelola AI (v1.67.0)** — tiga hal yang membuat ZAgents berperilaku
+  sebagai asisten, bukan sekadar chat: (1) **browsing AI sekarang SELALU
+  terlihat** — setiap tool browser tanpa `context` eksplisit otomatis
+  berjalan di sesi **live** chat itu (konteks yang ditampilkan layar Live
+  Browser, auto-provision + headless saat layar tertutup), jadi setiap
+  kali user membuka Live Browser mereka melihat halaman yang sedang AI
+  kerjakan, bukan halaman kosong; (2) **standby latar belakang** (saklar
+  baru di Settings dan layar Cron, `AppSettings.backgroundStandby`) —
+  satu hold layanan foreground persisten DI ANTARA run agent (mode
+  **specialUse** di Android 14+ dengan subtype yang dideklarasikan,
+  karena tipe `dataSync` yang dipakai run agent dibatasi ~6 jam/hari di
+  Android 15), plus
+  refresh notifikasi berkala ("siaga · N job · berikutnya HH:MM") yang
+  sekaligus mem-arm ulang wake lock, sehingga job cron tetap menembak
+  tepat waktu walau app diminimalkan / layar mati; (3) **AI mengelola
+  cron-nya sendiri** lewat 5 tool baru (`cron_list`/`cron_create`/
+  `cron_toggle`/`cron_delete`/`cron_run_now`) — minta saja "setiap hari
+  jam 7 beri saya ringkasan cuaca" dan AI membuat jobnya sendiri; aksi
+  chat default menembak **ke percakapan yang meminta** (sesi tetap
+  terpisah antar chat; `chatSessionId: ""` = chat baru per eksekusi),
+  dan aksi tugas agent kini punya **workspace per-job**
+  (`sessions/cron-<jobId>/`) yang stabil antar eksekusi dan tak pernah
+  tercampur dengan chat mana pun.
 - **Custom provider** — kelola provider lewat layar **Providers** penuh
   (bukan modal): setiap provider menyimpan **base URL + API key + model sendiri**
   (preset tersedia: **OpenCode Serve** `http://127.0.0.1:4096` di posisi pertama,
