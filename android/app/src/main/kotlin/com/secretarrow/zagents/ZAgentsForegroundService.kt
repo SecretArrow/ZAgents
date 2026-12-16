@@ -124,7 +124,7 @@ class ZAgentsForegroundService : Service() {
                 standbyMode = standbyMode || intent?.action == ACTION_START_STANDBY
                 val title = intent?.getStringExtra(EXTRA_TITLE)
                     ?: getString(R.string.app_name)
-                val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
+                val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
                 startForegroundTyped(notification(title, text))
                 acquireWakeLock()
             }
