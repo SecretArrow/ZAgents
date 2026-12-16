@@ -4,6 +4,21 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.67.1 — the release-gate fixes for v1.67.0
+
+The v1.67.0 tag landed on the first push of the branch, before three
+gate issues were fixed on top of it — this patch version re-tags the
+green tree so the signed release builds the working commit:
+
+* `di.dart`: an explicit `Provider<CronSchedulerService>` annotation
+  breaks the new top-level inference cycle (the scheduler and the
+  tool executor close over each other through the cron bridge).
+* `home_shell.dart`: the standby listener takes `bool?` previous.
+* The Kotlin service keeps the nullable-safe extras read in the
+  standby else-branch (the only `when` branch without a non-null
+  smart cast), so the Android build compiles again.
+* Test wording pinned to the new live-default schema/prompt text.
+
 ## v1.67.0 — the real assistant: visible browsing, background standby, self-scheduled tasks
 
 Three gaps kept ZAgents from behaving like an actual assistant, and all
