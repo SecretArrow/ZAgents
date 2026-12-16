@@ -310,14 +310,19 @@ void main() {
       expect(agentSystemPrompt, contains('browser_live_control'));
       expect(agentSystemPrompt, contains('NEVER open that screen'));
 
-      // The navigate context parameter documents the "live" session.
+      // v1.67.0 — the navigate context parameter documents that the
+      // DEFAULT (omitted) surface is the user's Live Browser session:
+      // the agent's browsing is always visible there.
       final Map<String, dynamic> navigate =
           byName['browser_navigate']!['parameters'] as Map<String, dynamic>;
       expect(
         ((navigate['properties'] as Map<String, dynamic>)['context']
             as Map<String, dynamic>)['description'],
-        contains('"live"'),
+        contains('Live Browser session'),
       );
+      // The system prompt teaches the live session as the DEFAULT
+      // browsing surface (v1.67.0 routing).
+      expect(agentSystemPrompt, contains('your DEFAULT browsing surface'));
     });
   });
 }
