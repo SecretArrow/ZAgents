@@ -249,30 +249,32 @@ void main() {
       expect(calls.last.method, 'stop');
     });
 
-    test('standby off while a run holds: service stops only with the run',
-        () async {
-      final List<MethodCall> calls = <MethodCall>[];
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (MethodCall call) async {
-            calls.add(call);
-            return true;
-          });
+    test(
+      'standby off while a run holds: service stops only with the run',
+      () async {
+        final List<MethodCall> calls = <MethodCall>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall call) async {
+              calls.add(call);
+              return true;
+            });
 
-      final BackgroundRunService service = BackgroundRunService();
-      await service.startStandby(title: 'standby', text: 'armed');
-      await service.start(title: 'run', text: 'Processing…');
+        final BackgroundRunService service = BackgroundRunService();
+        await service.startStandby(title: 'standby', text: 'armed');
+        await service.start(title: 'run', text: 'Processing…');
 
-      // User turns standby OFF mid-run: the hold releases, the run keeps
-      // the native service up…
-      await service.stopStandby();
-      expect(service.isActive, isTrue);
-      expect(calls.where((MethodCall c) => c.method == 'stop'), isEmpty);
+        // User turns standby OFF mid-run: the hold releases, the run keeps
+        // the native service up…
+        await service.stopStandby();
+        expect(service.isActive, isTrue);
+        expect(calls.where((MethodCall c) => c.method == 'stop'), isEmpty);
 
-      // …and the run's own stop ends the service.
-      await service.stop();
-      expect(service.isActive, isFalse);
-      expect(calls.last.method, 'stop');
-    });
+        // …and the run's own stop ends the service.
+        await service.stop();
+        expect(service.isActive, isFalse);
+        expect(calls.last.method, 'stop');
+      },
+    );
 
     test('standby calls are idempotent and safe without a platform', () async {
       // No mock handler → MissingPluginException, swallowed like start().

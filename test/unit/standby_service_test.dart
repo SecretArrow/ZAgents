@@ -10,11 +10,7 @@ import '../support/test_doubles.dart';
 /// keeps firing on time while the app is minimized. The notification body
 /// reports the enabled-job count and the EARLIEST next fire.
 void main() {
-  CronJob job(
-    String id, {
-    int? nextRunAtMs,
-    bool enabled = true,
-  }) => CronJob(
+  CronJob job(String id, {int? nextRunAtMs, bool enabled = true}) => CronJob(
     id: id,
     name: 'Job $id',
     expression: '@daily',
@@ -81,7 +77,7 @@ void main() {
 
     final StandbyService off = StandbyService(
       background: background,
-      readSettings: () => AppSettings(),
+      readSettings: AppSettings.new,
       readCronState: () => const CronState(),
     );
     await off.apply();
@@ -99,7 +95,7 @@ void main() {
     final RecordingBackgroundRun background = RecordingBackgroundRun();
     final StandbyService service = StandbyService(
       background: background,
-      readSettings: () => AppSettings(),
+      readSettings: AppSettings.new,
       readCronState: () => const CronState(),
     );
     await service.apply();

@@ -146,48 +146,54 @@ final telegramSenderProvider = Provider<TelegramSender>(
 );
 
 /// v1.49.9 — timer-driven scheduler; started once from main().
-final cronSchedulerProvider = Provider<CronSchedulerService>((ref) {
-  return CronSchedulerService(
-    controller: ref.read(cronJobsProvider.notifier),
-    readState: () => ref.read(cronJobsProvider),
-    dispatcher: DefaultCronDispatcher(
-      llm: ref.watch(llmClientProvider),
-      telegram: ref.watch(telegramSenderProvider),
-      background: ref.watch(backgroundRunServiceProvider),
-      executeTool:
-          (
-            String name,
-            Map<String, dynamic> args, {
-            String? sessionId,
-            String? browserContext,
-          }) => ref
-              .read(toolExecutorProvider)
-              .execute(
-                name,
-                args,
-                sessionId: sessionId,
-                browserContext: browserContext,
-              ),
-      // v1.56.0 — side call (cron): conversationKey intentionally stays
-      // null, so the OpenCode Serve transport uses a throwaway session.
-      resolveConfig: () {
-        final AppSettings settings = ref.read(settingsProvider);
-        return LlmConfig(
-          baseUrl: settings.baseUrl,
-          apiKey: settings.apiKey,
-          model: settings.model,
-          engine: settings.engine,
-        );
-      },
-      // v1.50.0 — chat action: the cron fire injects the command into the
-      // target chat session (or a fresh background chat) through the
-      // live ChatController, exactly like a typed message.
-      runInChat: (String? sessionId, String prompt) => ref
-          .read(chatControllerProvider.notifier)
-          .sendToSession(sessionId, prompt),
-    ),
-  );
-});
+///
+/// v1.67.0 — the EXPLICIT type annotation breaks the top-level inference
+/// cycle this provider now takes part in: its dispatcher closes over
+/// `toolExecutorProvider`, whose cron bridge closes over THIS provider
+/// (deferred reads, but inference still follows them).
+final Provider<CronSchedulerService> cronSchedulerProvider =
+    Provider<CronSchedulerService>((ref) {
+      return CronSchedulerService(
+        controller: ref.read(cronJobsProvider.notifier),
+        readState: () => ref.read(cronJobsProvider),
+        dispatcher: DefaultCronDispatcher(
+          llm: ref.watch(llmClientProvider),
+          telegram: ref.watch(telegramSenderProvider),
+          background: ref.watch(backgroundRunServiceProvider),
+          executeTool:
+              (
+                String name,
+                Map<String, dynamic> args, {
+                String? sessionId,
+                String? browserContext,
+              }) => ref
+                  .read(toolExecutorProvider)
+                  .execute(
+                    name,
+                    args,
+                    sessionId: sessionId,
+                    browserContext: browserContext,
+                  ),
+          // v1.56.0 — side call (cron): conversationKey intentionally stays
+          // null, so the OpenCode Serve transport uses a throwaway session.
+          resolveConfig: () {
+            final AppSettings settings = ref.read(settingsProvider);
+            return LlmConfig(
+              baseUrl: settings.baseUrl,
+              apiKey: settings.apiKey,
+              model: settings.model,
+              engine: settings.engine,
+            );
+          },
+          // v1.50.0 — chat action: the cron fire injects the command into the
+          // target chat session (or a fresh background chat) through the
+          // live ChatController, exactly like a typed message.
+          runInChat: (String? sessionId, String prompt) => ref
+              .read(chatControllerProvider.notifier)
+              .sendToSession(sessionId, prompt),
+        ),
+      );
+    });
 
 /// Signature for a resolver that yields the app documents directory.
 typedef DocumentsDirResolver = Future<Directory> Function();
@@ -662,8 +668,7 @@ final toolExecutorProvider = Provider<ToolExecutor>((ref) {
       final CronControlLogic logic = CronControlLogic(
         controller: ref.read(cronJobsProvider.notifier),
         readState: () => ref.read(cronJobsProvider),
-        runNowJob: (CronJob job) =>
-            ref.read(cronSchedulerProvider).runNow(job),
+        runNowJob: (CronJob job) => ref.read(cronSchedulerProvider).runNow(job),
         readStandby: () => ref.read(settingsProvider).backgroundStandby,
       );
       return CronControlBridge(

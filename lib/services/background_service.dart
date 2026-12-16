@@ -62,10 +62,7 @@ abstract class BackgroundRun {
   /// informational ("armed · N jobs · next HH:MM"); when an agent run also
   /// holds the service, the run's progress text owns the notification.
   /// Idempotent: a second call while standby is on is a no-op.
-  Future<void> startStandby({
-    required String title,
-    required String text,
-  });
+  Future<void> startStandby({required String title, required String text});
 
   /// v1.67.0 — refreshes the standby notification text (e.g. the next
   /// scheduled fire time). No-op when standby is off or an agent run

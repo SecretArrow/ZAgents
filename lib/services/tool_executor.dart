@@ -767,8 +767,9 @@ class ToolExecutor {
             '@shortcut (@hourly, @daily, @weekly, @monthly, @yearly).',
       );
     }
-    final String action =
-        (args['action']?.toString() ?? 'chat').trim().toLowerCase();
+    final String action = (args['action']?.toString() ?? 'chat')
+        .trim()
+        .toLowerCase();
     if (!_cronToolActions.contains(action)) {
       return ToolResult(
         ok: false,
@@ -822,8 +823,9 @@ class ToolExecutor {
             'tasks cannot be changed until it is enabled.',
       );
     }
-    final bool? enabled =
-        args['enabled'] is bool ? args['enabled'] as bool : null;
+    final bool? enabled = args['enabled'] is bool
+        ? args['enabled'] as bool
+        : null;
     if (enabled == null) {
       return const ToolResult(
         ok: false,

@@ -43,7 +43,7 @@ void main() {
       );
     }
 
-    tearDown(() => container.close());
+    tearDown(() => container.dispose());
 
     test('list reports master, standby and the job rows', () async {
       boot(
@@ -78,15 +78,12 @@ void main() {
       'create: a chat action defaults its target to the CALLING chat',
       () async {
         boot();
-        final Map<String, dynamic> out = await logic.create(
-          <String, dynamic>{
-            'name': 'morning-weather',
-            'expression': '0 7 * * *',
-            'action': 'chat',
-            'prompt': 'give me the weather',
-          },
-          'sess-1',
-        );
+        final Map<String, dynamic> out = await logic.create(<String, dynamic>{
+          'name': 'morning-weather',
+          'expression': '0 7 * * *',
+          'action': 'chat',
+          'prompt': 'give me the weather',
+        }, 'sess-1');
         expect(out['ok'], isTrue);
         expect(out['replaced'], isFalse);
         final CronJob job = container.read(cronJobsProvider).jobs.single;
@@ -105,15 +102,12 @@ void main() {
       'create: an explicit empty chatSessionId asks for a new chat per fire',
       () async {
         boot();
-        final Map<String, dynamic> out = await logic.create(
-          <String, dynamic>{
-            'expression': '@daily',
-            'action': 'chat',
-            'prompt': 'summarize the news',
-            'chatSessionId': '',
-          },
-          'sess-1',
-        );
+        final Map<String, dynamic> out = await logic.create(<String, dynamic>{
+          'expression': '@daily',
+          'action': 'chat',
+          'prompt': 'summarize the news',
+          'chatSessionId': '',
+        }, 'sess-1');
         expect(out['ok'], isTrue);
         final CronJob job = container.read(cronJobsProvider).jobs.single;
         expect(job.chatSessionId, isEmpty);
@@ -121,20 +115,21 @@ void main() {
       },
     );
 
-    test('create: an invalid expression is an honest error, nothing saved',
-        () async {
-      boot();
-      final Map<String, dynamic> out = await logic.create(
-        <String, dynamic>{'expression': 'not cron', 'prompt': 'x'},
-        'sess-1',
-      );
-      expect(out['ok'], isFalse);
-      expect(out['error'], contains('invalid expression'));
-      expect(container.read(cronJobsProvider).jobs, isEmpty);
-    });
+    test(
+      'create: an invalid expression is an honest error, nothing saved',
+      () async {
+        boot();
+        final Map<String, dynamic> out = await logic.create(<String, dynamic>{
+          'expression': 'not cron',
+          'prompt': 'x',
+        }, 'sess-1');
+        expect(out['ok'], isFalse);
+        expect(out['error'], contains('invalid expression'));
+        expect(container.read(cronJobsProvider).jobs, isEmpty);
+      },
+    );
 
-    test('create: the same explicit name REPLACES the job (id kept)',
-        () async {
+    test('create: the same explicit name REPLACES the job (id kept)', () async {
       boot(
         seed: CronState(
           jobs: <CronJob>[
@@ -148,15 +143,12 @@ void main() {
           ],
         ),
       );
-      final Map<String, dynamic> out = await logic.create(
-        <String, dynamic>{
-          'name': 'digest',
-          'expression': '@weekly',
-          'action': 'agent',
-          'prompt': 'weekly digest',
-        },
-        'sess-9',
-      );
+      final Map<String, dynamic> out = await logic.create(<String, dynamic>{
+        'name': 'digest',
+        'expression': '@weekly',
+        'action': 'agent',
+        'prompt': 'weekly digest',
+      }, 'sess-9');
       expect(out['ok'], isTrue);
       expect(out['replaced'], isTrue);
       final CronJob job = container.read(cronJobsProvider).jobs.single;
@@ -166,58 +158,59 @@ void main() {
       expect(job.createdAtMs, 42);
     });
 
-    test('create: a notification action fills an empty body from the prompt',
-        () async {
-      boot();
-      final Map<String, dynamic> out = await logic.create(
-        <String, dynamic>{
+    test(
+      'create: a notification action fills an empty body from the prompt',
+      () async {
+        boot();
+        final Map<String, dynamic> out = await logic.create(<String, dynamic>{
           'name': 'ping',
           'expression': '0 9 * * *',
           'action': 'notification',
           'prompt': 'stand up and stretch',
-        },
-        'sess-1',
-      );
-      expect(out['ok'], isTrue);
-      final CronJob job = container.read(cronJobsProvider).jobs.single;
-      expect(job.action, CronActionKind.notification);
-      expect(job.notifText, 'stand up and stretch');
-      // Notifications never carry a chat target.
-      expect(job.chatSessionId, isEmpty);
-    });
+        }, 'sess-1');
+        expect(out['ok'], isTrue);
+        final CronJob job = container.read(cronJobsProvider).jobs.single;
+        expect(job.action, CronActionKind.notification);
+        expect(job.notifText, 'stand up and stretch');
+        // Notifications never carry a chat target.
+        expect(job.chatSessionId, isEmpty);
+      },
+    );
 
-    test('toggle/setMaster/remove resolve by id or name; unknown is honest',
-        () async {
-      boot(
-        seed: CronState(
-          jobs: <CronJob>[
-            CronJob(
-              id: 'j1',
-              name: 'Weather',
-              expression: '@daily',
-              createdAtMs: 0,
-            ),
-          ],
-        ),
-      );
-      // by name…
-      expect((await logic.toggle('Weather', false))['ok'], isTrue);
-      expect(container.read(cronJobsProvider).jobs.single.enabled, isFalse);
-      // by id…
-      expect((await logic.toggle('j1', true))['ok'], isTrue);
-      expect(container.read(cronJobsProvider).jobs.single.enabled, isTrue);
-      // unknown…
-      final Map<String, dynamic> missing = await logic.toggle('ghost', false);
-      expect(missing['ok'], isFalse);
-      expect(missing['error'], contains('ghost'));
-      // master…
-      expect((await logic.setMaster(false))['master'], isFalse);
-      expect(container.read(cronJobsProvider).enabled, isFalse);
-      // remove…
-      final Map<String, dynamic> removed = await logic.remove('Weather');
-      expect(removed['deleted'], 'Weather');
-      expect(container.read(cronJobsProvider).jobs, isEmpty);
-    });
+    test(
+      'toggle/setMaster/remove resolve by id or name; unknown is honest',
+      () async {
+        boot(
+          seed: CronState(
+            jobs: <CronJob>[
+              CronJob(
+                id: 'j1',
+                name: 'Weather',
+                expression: '@daily',
+                createdAtMs: 0,
+              ),
+            ],
+          ),
+        );
+        // by name…
+        expect((await logic.toggle('Weather', false))['ok'], isTrue);
+        expect(container.read(cronJobsProvider).jobs.single.enabled, isFalse);
+        // by id…
+        expect((await logic.toggle('j1', true))['ok'], isTrue);
+        expect(container.read(cronJobsProvider).jobs.single.enabled, isTrue);
+        // unknown…
+        final Map<String, dynamic> missing = await logic.toggle('ghost', false);
+        expect(missing['ok'], isFalse);
+        expect(missing['error'], contains('ghost'));
+        // master…
+        expect((await logic.setMaster(false))['master'], isFalse);
+        expect(container.read(cronJobsProvider).enabled, isFalse);
+        // remove…
+        final Map<String, dynamic> removed = await logic.remove('Weather');
+        expect(removed['deleted'], 'Weather');
+        expect(container.read(cronJobsProvider).jobs, isEmpty);
+      },
+    );
 
     test('runNow probes through the scheduler callback', () async {
       boot(
@@ -240,10 +233,7 @@ void main() {
   });
 
   group('cron tools (executor half)', () {
-    ToolExecutor build({
-      CronControlBridge? bridge,
-      bool automation = true,
-    }) {
+    ToolExecutor build({CronControlBridge? bridge, bool automation = true}) {
       return ToolExecutor(
         browser: ScriptedBrowserAutomation('unused', writeScreenshot: false),
         resolveBaseDir: (_) async => Directory.systemTemp,
@@ -262,17 +252,14 @@ void main() {
             <String, dynamic>{'name': 'b'},
           ],
         },
-        create: (_, __) async => <String, dynamic>{'ok': true},
-        toggle: (_, __) async => <String, dynamic>{'ok': true},
+        create: (_, _) async => <String, dynamic>{'ok': true},
+        toggle: (_, _) async => <String, dynamic>{'ok': true},
         setMaster: (_) async => <String, dynamic>{'ok': true},
         remove: (_) async => <String, dynamic>{'ok': true},
         runNow: (_) async => <String, dynamic>{'ok': true},
       );
-      final ToolResult result = await build(bridge: bridge).execute(
-        'cron_list',
-        <String, dynamic>{},
-        sessionId: 's',
-      );
+      final ToolResult result = await build(bridge: bridge)
+          .execute('cron_list', <String, dynamic>{}, sessionId: 's');
       expect(result.ok, isTrue);
       expect(result.displayText, 'cron: 2 jobs');
       expect(result.llmOutput, contains('"master":true'));
@@ -288,64 +275,65 @@ void main() {
       expect(result.llmOutput, contains('expression'));
     });
 
-    test('cron_create: unknown action and missing prompt are refused',
-        () async {
-      final ToolExecutor executor = build(bridge: _okBridge());
-      final ToolResult badAction = await executor.execute(
-        'cron_create',
-        <String, dynamic>{'expression': '@daily', 'action': 'telegram'},
-        sessionId: 's',
-      );
-      expect(badAction.ok, isFalse);
-      expect(badAction.llmOutput, contains('telegram jobs are edited'));
-      final ToolResult noPrompt = await executor.execute(
-        'cron_create',
-        <String, dynamic>{'expression': '@daily', 'action': 'agent'},
-        sessionId: 's',
-      );
-      expect(noPrompt.ok, isFalse);
-      expect(noPrompt.llmOutput, contains('prompt'));
-    });
+    test(
+      'cron_create: unknown action and missing prompt are refused',
+      () async {
+        final ToolExecutor executor = build(bridge: _okBridge());
+        final ToolResult badAction = await executor.execute(
+          'cron_create',
+          <String, dynamic>{'expression': '@daily', 'action': 'telegram'},
+          sessionId: 's',
+        );
+        expect(badAction.ok, isFalse);
+        expect(badAction.llmOutput, contains('telegram jobs are edited'));
+        final ToolResult noPrompt = await executor.execute(
+          'cron_create',
+          <String, dynamic>{'expression': '@daily', 'action': 'agent'},
+          sessionId: 's',
+        );
+        expect(noPrompt.ok, isFalse);
+        expect(noPrompt.llmOutput, contains('prompt'));
+      },
+    );
 
-    test('cron_create forwards the spec + CALLING session to the bridge',
-        () async {
-      Map<String, dynamic>? seenSpec;
-      String? seenSession;
-      final CronControlBridge bridge = CronControlBridge(
-        list: () async => <String, dynamic>{'ok': true},
-        create: (spec, sessionId) async {
-          seenSpec = spec;
-          seenSession = sessionId;
-          return <String, dynamic>{'ok': true, 'name': 'daily-digest'};
-        },
-        toggle: (_, __) async => <String, dynamic>{'ok': true},
-        setMaster: (_) async => <String, dynamic>{'ok': true},
-        remove: (_) async => <String, dynamic>{'ok': true},
-        runNow: (_) async => <String, dynamic>{'ok': true},
-      );
-      final ToolResult result = await build(bridge: bridge).execute(
-        'cron_create',
-        <String, dynamic>{
-          'name': 'daily-digest',
-          'expression': '@daily',
-          'prompt': 'summarize',
-        },
-        sessionId: 'sess-7',
-      );
-      expect(result.ok, isTrue);
-      expect(result.displayText, 'cron +daily-digest');
-      expect(seenSession, 'sess-7');
-      expect(seenSpec!['expression'], '@daily');
-      // chatSessionId stays null (omitted) — "the calling chat" semantics
-      // are resolved store-side, not in the executor.
-      expect(seenSpec!['chatSessionId'], isNull);
-    });
+    test(
+      'cron_create forwards the spec + CALLING session to the bridge',
+      () async {
+        Map<String, dynamic>? seenSpec;
+        String? seenSession;
+        final CronControlBridge bridge = CronControlBridge(
+          list: () async => <String, dynamic>{'ok': true},
+          create: (spec, sessionId) async {
+            seenSpec = spec;
+            seenSession = sessionId;
+            return <String, dynamic>{'ok': true, 'name': 'daily-digest'};
+          },
+          toggle: (_, _) async => <String, dynamic>{'ok': true},
+          setMaster: (_) async => <String, dynamic>{'ok': true},
+          remove: (_) async => <String, dynamic>{'ok': true},
+          runNow: (_) async => <String, dynamic>{'ok': true},
+        );
+        final ToolResult result = await build(bridge: bridge)
+            .execute('cron_create', <String, dynamic>{
+              'name': 'daily-digest',
+              'expression': '@daily',
+              'prompt': 'summarize',
+            }, sessionId: 'sess-7');
+        expect(result.ok, isTrue);
+        expect(result.displayText, 'cron +daily-digest');
+        expect(seenSession, 'sess-7');
+        expect(seenSpec!['expression'], '@daily');
+        // chatSessionId stays null (omitted) — "the calling chat" semantics
+        // are resolved store-side, not in the executor.
+        expect(seenSpec!['chatSessionId'], isNull);
+      },
+    );
 
     test('cron_toggle: the master switch and validation', () async {
       bool? masterSeen;
       final CronControlBridge bridge = CronControlBridge(
         list: () async => <String, dynamic>{'ok': true},
-        create: (_, __) async => <String, dynamic>{'ok': true},
+        create: (_, _) async => <String, dynamic>{'ok': true},
         toggle: (idOrName, enabled) async => <String, dynamic>{
           'ok': true,
           'name': idOrName,
@@ -401,34 +389,34 @@ void main() {
       expect(run.ok, isFalse);
     });
 
-    test('no bridge answers with an honest unavailable; automation off refuses',
-        () async {
-      final ToolResult unavailable = await build().execute(
-        'cron_create',
-        <String, dynamic>{'expression': '@daily'},
-        sessionId: 's',
-      );
-      expect(unavailable.ok, isFalse);
-      expect(unavailable.llmOutput, contains('unavailable in this build'));
+    test(
+      'no bridge answers with an honest unavailable; automation off refuses',
+      () async {
+        final ToolResult unavailable = await build().execute(
+          'cron_create',
+          <String, dynamic>{'expression': '@daily'},
+          sessionId: 's',
+        );
+        expect(unavailable.ok, isFalse);
+        expect(unavailable.llmOutput, contains('unavailable in this build'));
 
-      final ToolResult off = await build(
-        bridge: _okBridge(),
-        automation: false,
-      ).execute(
-        'cron_create',
-        <String, dynamic>{'expression': '@daily'},
-        sessionId: 's',
-      );
-      expect(off.ok, isFalse);
-      expect(off.llmOutput, contains('disabled in Settings'));
-    });
+        final ToolResult off =
+            await build(bridge: _okBridge(), automation: false).execute(
+              'cron_create',
+              <String, dynamic>{'expression': '@daily'},
+              sessionId: 's',
+            );
+        expect(off.ok, isFalse);
+        expect(off.llmOutput, contains('disabled in Settings'));
+      },
+    );
   });
 }
 
 CronControlBridge _okBridge() => CronControlBridge(
   list: () async => <String, dynamic>{'ok': true},
-  create: (_, __) async => <String, dynamic>{'ok': true},
-  toggle: (_, __) async => <String, dynamic>{'ok': true},
+  create: (_, _) async => <String, dynamic>{'ok': true},
+  toggle: (_, _) async => <String, dynamic>{'ok': true},
   setMaster: (_) async => <String, dynamic>{'ok': true},
   remove: (_) async => <String, dynamic>{'ok': true},
   runNow: (_) async => <String, dynamic>{'ok': true},

@@ -90,10 +90,7 @@ class _FakeEngine implements BrowserAutomation {
   }) async => null;
 
   @override
-  Future<String> extractText({
-    int maxLength = 8000,
-    String? sessionId,
-  }) async {
+  Future<String> extractText({int maxLength = 8000, String? sessionId}) async {
     calls.add('extract');
     return 'body';
   }
@@ -212,18 +209,13 @@ void main() {
     },
   );
 
-  test('the live default is per-chat: other chats get their own row',
-      () async {
-    await executor.execute(
-      'browser_navigate',
-      <String, dynamic>{'url': 'https://a.test/'},
-      sessionId: 'chat-1',
-    );
-    await executor.execute(
-      'browser_navigate',
-      <String, dynamic>{'url': 'https://b.test/'},
-      sessionId: 'chat-2',
-    );
+  test('the live default is per-chat: other chats get their own row', () async {
+    await executor.execute('browser_navigate', <String, dynamic>{
+      'url': 'https://a.test/',
+    }, sessionId: 'chat-1');
+    await executor.execute('browser_navigate', <String, dynamic>{
+      'url': 'https://b.test/',
+    }, sessionId: 'chat-2');
     final Map<String, dynamic>? first = await h.manager.contextInfo(
       'live',
       sessionId: 'chat-1',
@@ -237,11 +229,9 @@ void main() {
   });
 
   test('an explicit context still wins over the live default', () async {
-    await executor.execute(
-      'browser_context_create',
-      <String, dynamic>{'name': 'work'},
-      sessionId: 'chat-1',
-    );
+    await executor.execute('browser_context_create', <String, dynamic>{
+      'name': 'work',
+    }, sessionId: 'chat-1');
     final ToolResult nav = await executor.execute(
       'browser_navigate',
       <String, dynamic>{'url': 'https://work.test/', 'context': 'work'},
@@ -262,35 +252,39 @@ void main() {
     expect(live, isNull);
   });
 
-  test('subagent pins keep their own context — never the live session',
-      () async {
-    final ToolResult nav = await executor.execute(
-      'browser_navigate',
-      <String, dynamic>{'url': 'https://fan.test/'},
-      sessionId: 'chat-1',
-      browserContext: 'worker-1',
-    );
-    expect(nav.ok, isTrue);
-    final Map<String, dynamic>? live = await h.manager.contextInfo(
-      'live',
-      sessionId: 'chat-1',
-    );
-    expect(live, isNull);
-  });
+  test(
+    'subagent pins keep their own context — never the live session',
+    () async {
+      final ToolResult nav = await executor.execute(
+        'browser_navigate',
+        <String, dynamic>{'url': 'https://fan.test/'},
+        sessionId: 'chat-1',
+        browserContext: 'worker-1',
+      );
+      expect(nav.ok, isTrue);
+      final Map<String, dynamic>? live = await h.manager.contextInfo(
+        'live',
+        sessionId: 'chat-1',
+      );
+      expect(live, isNull);
+    },
+  );
 
-  test('session-less callers keep the legacy routing (no live default)',
-      () async {
-    final ToolResult nav = await executor.execute(
-      'browser_navigate',
-      <String, dynamic>{'url': 'https://legacy.test/'},
-    );
-    expect(nav.ok, isTrue);
-    final Map<String, dynamic>? live = await h.manager.contextInfo(
-      'live',
-      sessionId: 'chat-1',
-    );
-    expect(live, isNull);
-  });
+  test(
+    'session-less callers keep the legacy routing (no live default)',
+    () async {
+      final ToolResult nav = await executor.execute(
+        'browser_navigate',
+        <String, dynamic>{'url': 'https://legacy.test/'},
+      );
+      expect(nav.ok, isTrue);
+      final Map<String, dynamic>? live = await h.manager.contextInfo(
+        'live',
+        sessionId: 'chat-1',
+      );
+      expect(live, isNull);
+    },
+  );
 
   test(
     'run_js / browser_click follow the same live default as navigate',
@@ -307,18 +301,20 @@ void main() {
     },
   );
 
-  test('single-engine builds keep the plain default routing (no crash)',
-      () async {
-    final ToolExecutor single = ToolExecutor(
-      browser: ScriptedBrowserAutomation(workspace.path),
-      resolveBaseDir: (_) async => workspace,
-      isAutomationEnabled: () => true,
-    );
-    final ToolResult nav = await single.execute(
-      'browser_navigate',
-      <String, dynamic>{'url': 'https://plain.test/'},
-      sessionId: 'chat-1',
-    );
-    expect(nav.ok, isTrue);
-  });
+  test(
+    'single-engine builds keep the plain default routing (no crash)',
+    () async {
+      final ToolExecutor single = ToolExecutor(
+        browser: ScriptedBrowserAutomation(workspace.path),
+        resolveBaseDir: (_) async => workspace,
+        isAutomationEnabled: () => true,
+      );
+      final ToolResult nav = await single.execute(
+        'browser_navigate',
+        <String, dynamic>{'url': 'https://plain.test/'},
+        sessionId: 'chat-1',
+      );
+      expect(nav.ok, isTrue);
+    },
+  );
 }

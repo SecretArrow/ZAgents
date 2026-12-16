@@ -224,8 +224,7 @@ List<Map<String, dynamic>> buildAgentTools({
       },
       'expression': <String, dynamic>{
         'type': 'string',
-        'description':
-            '5-field cron expression or @shortcut, e.g. "0 7 * * *"',
+        'description': '5-field cron expression or @shortcut, e.g. "0 7 * * *"',
       },
       'action': <String, dynamic>{
         'type': 'string',

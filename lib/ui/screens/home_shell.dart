@@ -167,7 +167,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     // apply lives in main().
     ref.listen<bool>(
       settingsProvider.select((AppSettings s) => s.backgroundStandby),
-      (bool prev, bool next) {
+      (bool? prev, bool next) {
         if (prev == next) return;
         unawaited(ref.read(standbyServiceProvider).apply());
       },
