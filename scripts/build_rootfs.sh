@@ -60,13 +60,29 @@ fi
 mkdir -p "$WORK/rootfs"
 tar -xzf "$WORK/base.tar.gz" -C "$WORK/rootfs"
 
-# --- 4. guest apt sources (Base ships none) ----------------------------
-# ports.ubuntu.com is the arm64 archive; main + universe (nodejs/npm live
-# in universe on recent Ubuntu).
-cat > "$WORK/rootfs/etc/apt/sources.list" <<'SOURCES'
-deb http://ports.ubuntu.com/ubuntu-ports resolute main universe
-deb http://ports.ubuntu.com/ubuntu-ports resolute-updates main universe
-SOURCES
+# --- 4. guest apt sources ----------------------------------------------
+# v1.69.3: Ubuntu Base 26.04 ships NO gpgv binary — the first apt update
+# cannot verify ANY repository signature and aborts — and its stock
+# deb822 sources point at archive.ubuntu.com, which does not serve the
+# arm64 archive at all. So: delete the stock sources, write deb822
+# ports-only sources (signed-by the keyring the Base DOES ship), and
+# bootstrap in two phases — Trusted: yes to install gnupg, then flip
+# to verified mode for everything else.
+rm -f "$WORK/rootfs/etc/apt/sources.list"
+rm -f "$WORK/rootfs/etc/apt/sources.list.d/"*.sources 2>/dev/null || true
+write_sources() {
+  local trust=""
+  if [ "${1:-}" = "trusted" ]; then trust="Trusted: yes\n"; fi
+  {
+    printf 'Types: deb\n'
+    printf 'URIs: http://ports.ubuntu.com/ubuntu-ports\n'
+    printf 'Suites: resolute resolute-updates resolute-security\n'
+    printf 'Components: main universe\n'
+    printf "%b" "$trust"
+    printf 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n'
+  } > "$WORK/rootfs/etc/apt/sources.list.d/zagents.sources"
+}
+write_sources trusted
 
 # --- 5. resolver for the chroot session --------------------------------
 cp /etc/resolv.conf "$WORK/rootfs/etc/resolv.conf" 2>/dev/null \
@@ -81,8 +97,21 @@ sudo chroot "$WORK/rootfs" /usr/bin/env -i \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   /bin/bash <<'GUEST'
 set -eu
-echo "[guest] apt-get update"
+echo "[guest] apt-get update (bootstrap, Trusted: yes — Base ships no gpgv)"
 apt-get update -y
+echo "[guest] apt-get install gnupg (the gpgv binary) via the trusted bootstrap"
+apt-get install -y --no-install-recommends gnupg
+echo "[guest] flipping apt to verified mode"
+cat > /etc/apt/sources.list.d/zagents.sources <<'S'
+Types: deb
+URIs: http://ports.ubuntu.com/ubuntu-ports
+Suites: resolute resolute-updates resolute-security
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+S
+echo "[guest] apt-get update (verified)"
+apt-get update -y \
+  || echo "[guest] WARN: verified update failed — continuing on the bootstrap lists"
 echo "[guest] apt-get install python3 nodejs npm curl ca-certificates git"
 apt-get install -y --no-install-recommends \
   python3 python3-pip nodejs npm curl ca-certificates git

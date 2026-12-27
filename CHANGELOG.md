@@ -4,6 +4,24 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.69.3 — the provisioning fix: a two-phase apt bootstrap for a gpgv-less Base
+
+The v1.69.2 run finally EXECUTED the arm64 guest (binfmt F-flag +
+chroot confirmed working) and hit the next layer: Ubuntu Base 26.04
+ships no `gpgv` binary, so `apt-get update` refused every repository
+("Could not execute 'gpgv' to verify signature"), and the Base's own
+stock deb822 sources pointed at archive.ubuntu.com — which does not
+serve the arm64 archive at all.
+
+* `build_rootfs.sh` now deletes the stock sources and writes deb822
+  ports-only sources (signed-by the keyring the Base DOES ship), then
+  bootstraps in two phases: `Trusted: yes` → install gnupg (the gpgv
+  binary) → flip to verified mode for the real tool install. A failed
+  verified update downgrades to the bootstrap lists with a warning
+  instead of killing the build.
+* No app code changed beyond the version constant (`kAppVersion`
+  1.69.3, pubspec 1.69.3+111).
+
 ## v1.69.2 — the release-gate fix: binfmt's F-flag needs no host qemu file
 
 The v1.69.1 run got one step further (setup-qemu-action GREEN) and
