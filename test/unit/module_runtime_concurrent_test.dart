@@ -34,7 +34,11 @@ void main() {
         'permissions': <String>['chat', 'storage', 'files', 'network'],
       }),
     );
-    File('$dir${Platform.pathSeparator}main.js').writeAsStringSync('// noop');
+    // Distinct entry content per module: the entry source is how callers
+    // identify WHICH run an invocation belongs to when the async setups
+    // may register in either order.
+    File('$dir${Platform.pathSeparator}main.js')
+        .writeAsStringSync('// noop $name');
     return ChatModule(
       path: dir,
       installedAt: DateTime.now(),
@@ -128,11 +132,19 @@ void main() {
       onChatEmit: emittedB.add,
     );
 
-    // Both invocations are now live; each carries a UNIQUE token.
+    // Both invocations are now live; each carries a UNIQUE token. The two
+    // async setups may complete in EITHER order, so each run's token is
+    // resolved by the module it executes — never by list index (the old
+    // index assumption was the release-gate flake of v1.68.0).
     await pumpUntilInvocations(2);
     expect(js.moduleInvocations.length, 2);
-    final String tokenA = js.moduleInvocations[0].contextToken!;
-    final String tokenB = js.moduleInvocations[1].contextToken!;
+    String tokenFor(String moduleName) => js.moduleInvocations
+        .singleWhere(
+          (ModuleInvocation inv) => inv.entrySource.contains(moduleName),
+        )
+        .contextToken!;
+    final String tokenA = tokenFor('moda');
+    final String tokenB = tokenFor('modb');
     expect(tokenA, isNot(tokenB));
 
     // Cross-emitted traffic: each emit resolves to ITS OWN chat callback

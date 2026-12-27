@@ -4,6 +4,23 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.68.1 — the release-gate fix for v1.68.0
+
+The v1.68.0 tag's Release workflow died in the quality gate on a
+timing flake, so the OpenCode Native build never published. This patch
+re-tags the green tree:
+
+* `module_runtime_concurrent_test.dart`: the "overlapping runs route
+  chat.emit to the right chat by token" test picked each run's
+  correlation token by LIST INDEX — but the two `runtime.run()` setups
+  are async and may register their invocations in either order, so on a
+  slow runner the tokens were swapped and the emit landed on the wrong
+  chat's assertion (the exact "Expected hello-from-B, Actual
+  hello-from-A" failure that killed the release). The test now gives
+  each module a distinct entry source and resolves each token by the
+  module it executes — order-independent and deterministic. No
+  production code changed.
+
 ## v1.68.0 — OpenCode Native: the embedded Ubuntu machine inside the app
 
 The new "OpenCode Native" provider makes the AI run inside a REAL Linux
