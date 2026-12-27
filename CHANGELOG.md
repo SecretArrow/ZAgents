@@ -4,6 +4,22 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.69.5 — the release-gate fix: the bundle listing must not SIGPIPE tar
+
+The v1.69.4 run PROVISIONED the bundled rootfs end to end under qemu —
+python3 + nodejs + npm + git + the opencode CLI, a 258 MB bundle — and
+died on the inject step's own sanity check: `tar -tzf … | head -n 2 |
+tail -n 1` closes the pipe early, tar died with SIGPIPE, and `set -euo
+pipefail` promoted that into a gate failure on a perfectly healthy
+258 MB bundle.
+
+* release.yml now lists the bundle to a temp file and reads its second
+  line with sed — no early close, no SIGPIPE, same corruption check.
+* The provisioning cache holds the 258 MB image (recipe unchanged), so
+  this release's run reuses it instead of re-provisioning.
+* No app code changed beyond the version constant (`kAppVersion`
+  1.69.5, pubspec 1.69.5+113).
+
 ## v1.69.4 — the provisioning fix: gpgv is its OWN package in resolute
 
 The v1.69.3 bootstrap worked (ports-only sources fetched, apt lists

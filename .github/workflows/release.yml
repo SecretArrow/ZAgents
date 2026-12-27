@@ -301,18 +301,26 @@ jobs:
             echo "::error::libzagents-rootfs.so is not the gzip rootfs bundle: $FILE_OUT"
             exit 1
           fi
-          # The bundle must be a TAR the app can unpack: list the first
-          # entries through the gzip stream (also fails on corruption).
-          FIRST_ENTRY=$(tar -tzf android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so | head -n 2 | tail -n 1)
+          # The bundle must be a TAR the app can unpack: list the entries
+          # through the gzip stream (also fails on corruption). v1.69.5 —
+          # the listing goes to a temp file: the old `tar -tzf | head`
+          # pipeline closed the stream early and SIGPIPE'd tar, which
+          # `set -euo pipefail` turned into a spurious gate failure on a
+          # 258 MB bundle (the check itself was healthy).
+          LISTING="$(mktemp)"
+          tar -tzf android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so > "$LISTING"
+          FIRST_ENTRY=$(sed -n '2p' "$LISTING")
           echo "first entry: $FIRST_ENTRY"
           case "$FIRST_ENTRY" in
             bin/|usr/|etc/|home/|root/|srv/|opt/|var/|run/|boot/|dev/|proc/|sys/|mnt/|media/|tmp/|lib/|lib64/|sbin/|\./bin/|\./usr/|\./etc/|\./root/|\./var/|\./run/|\./tmp/|\./lib/|\./sbin/)
               ;;
             *)
               echo "::error::unexpected first tar entry '$FIRST_ENTRY' — not a rootfs layout"
+              rm -f "$LISTING"
               exit 1
               ;;
           esac
+          rm -f "$LISTING"
           SIZE=$(stat -c%s android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so)
           echo "bundled rootfs: $SIZE bytes"
           if [ "$SIZE" -lt 31457280 ]; then
