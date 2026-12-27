@@ -4,6 +4,24 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.69.4 — the provisioning fix: gpgv is its OWN package in resolute
+
+The v1.69.3 bootstrap worked (ports-only sources fetched, apt lists
+read) but the two-phase design missed a packaging fact: resolute's
+`gnupg` does NOT depend on the `gpgv` binary apt's verification method
+execs — so the verified-mode update STILL said "Could not execute
+'gpgv'", the run fell back to the trusted lists, and the big tool
+install then refused with "There were unauthenticated packages and -y
+was used without --allow-unauthenticated".
+
+* `build_rootfs.sh` installs `gpgv` explicitly in the bootstrap phase
+  (small, main), then attempts the tool install in verified mode with
+  an explicit `--allow-unauthenticated` fallback for unauthenticated
+  lists. The opencode CLI gate now also accepts the npm fallback's
+  `/usr/bin/opencode` location.
+* No app code changed beyond the version constant (`kAppVersion`
+  1.69.4, pubspec 1.69.4+112).
+
 ## v1.69.3 — the provisioning fix: a two-phase apt bootstrap for a gpgv-less Base
 
 The v1.69.2 run finally EXECUTED the arm64 guest (binfmt F-flag +

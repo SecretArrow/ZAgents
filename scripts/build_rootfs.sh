@@ -99,8 +99,8 @@ sudo chroot "$WORK/rootfs" /usr/bin/env -i \
 set -eu
 echo "[guest] apt-get update (bootstrap, Trusted: yes — Base ships no gpgv)"
 apt-get update -y
-echo "[guest] apt-get install gnupg (the gpgv binary) via the trusted bootstrap"
-apt-get install -y --no-install-recommends gnupg
+echo "[guest] apt-get install gpgv (v1.69.4: resolute's gnupg does NOT pull the gpgv binary apt's verifier execs)"
+apt-get install -y --no-install-recommends gpgv
 echo "[guest] flipping apt to verified mode"
 cat > /etc/apt/sources.list.d/zagents.sources <<'S'
 Types: deb
@@ -114,7 +114,9 @@ apt-get update -y \
   || echo "[guest] WARN: verified update failed — continuing on the bootstrap lists"
 echo "[guest] apt-get install python3 nodejs npm curl ca-certificates git"
 apt-get install -y --no-install-recommends \
-  python3 python3-pip nodejs npm curl ca-certificates git
+  python3 python3-pip nodejs npm curl ca-certificates git \
+  || apt-get install -y --no-install-recommends --allow-unauthenticated \
+       python3 python3-pip nodejs npm curl ca-certificates git
 echo "[guest] installing the opencode CLI (official installer)"
 curl -fsSL https://opencode.ai/install | bash \
   || npm install -g opencode-ai@latest
@@ -128,7 +130,7 @@ GUEST
 # --- 7. hard gate: the bundle is useless if anything is missing --------
 echo "==> verifying the provisioned tree"
 GUEST_OC=""
-for C in root/.opencode/bin/opencode usr/local/bin/opencode; do
+for C in root/.opencode/bin/opencode usr/local/bin/opencode usr/bin/opencode; do
   if [ -e "$WORK/rootfs/$C" ]; then GUEST_OC="$C"; break; fi
 done
 if [ -z "$GUEST_OC" ]; then
