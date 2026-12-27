@@ -4,6 +4,23 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.69.1 — the release-gate fix: arm64 binfmt comes from setup-qemu-action, not apt
+
+The v1.69.0 tag's Release run died at the new rootfs provisioning step
+with `E: Package 'qemu-user-static' has no installation candidate` —
+current runner images no longer expose that package to a plain
+`apt-get install`. The recipe now takes the canonical route:
+
+* `release.yml` registers the arm64 binfmt handler with
+  `docker/setup-qemu-action@v3` (platform `arm64`) on cache misses —
+  the action both registers binfmt with the F-flag and drops
+  `/usr/bin/qemu-aarch64-static` onto the host, which the script
+  asserts before chrooting; `build_rootfs.sh` no longer installs
+  anything via apt and fails loudly with an actionable message when
+  binfmt is missing.
+* No app code changed beyond the version constant (`kAppVersion`
+  1.69.1, pubspec 1.69.1+109).
+
 ## v1.69.0 — OpenCode Native fully bundled: the whole Ubuntu machine rides in the APK
 
 The v1.68.0 embedded machine still fetched its world at setup time — the

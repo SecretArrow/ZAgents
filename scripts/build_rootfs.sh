@@ -40,10 +40,18 @@ curl -fsSL -o "$WORK/base.tar.gz" "$ROOTFS_URL"
 echo "$ROOTFS_SHA256  $WORK/base.tar.gz" | sha256sum --check
 
 # --- 2. qemu binfmt for the arm64 guest --------------------------------
+# release.yml registers the arm64 binfmt handler with
+# docker/setup-qemu-action (the tonistiigi/binfmt flow, which also drops
+# the qemu-aarch64-static binary into the host's /usr/bin). The apt
+# route is NOT used: on current runner images 'qemu-user-static' often
+# has no installation candidate (v1.69.1 learned this the hard way).
 if [ ! -f /usr/bin/qemu-aarch64-static ]; then
-  echo "==> installing qemu-user-static"
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq qemu-user-static
+  echo "::error::/usr/bin/qemu-aarch64-static missing — run docker/setup-qemu-action before this script"
+  exit 1
+fi
+if [ ! -f /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+  echo "::error::arm64 binfmt handler not registered — run docker/setup-qemu-action before this script"
+  exit 1
 fi
 
 # --- 3. unpack the base rootfs -----------------------------------------

@@ -268,6 +268,19 @@ jobs:
           path: build/rootfs-cache/zagents-rootfs.tar.gz
           key: zagents-rootfs-v1-${{ hashFiles('scripts/build_rootfs.sh') }}
 
+      # v1.69.1 — the arm64 binfmt handler comes from the canonical
+      # action, NOT from apt: on current runner images
+      # 'qemu-user-static' has no installation candidate, which is
+      # exactly what killed the first v1.69.0 attempt at this step.
+      # The action registers binfmt (F-flag) AND drops
+      # /usr/bin/qemu-aarch64-static onto the host, which the script
+      # asserts before chrooting.
+      - name: Set up QEMU (arm64 binfmt)
+        if: steps.rootfs-cache.outputs.cache-hit != 'true'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
       - name: Provision bundled rootfs (cold only)
         if: steps.rootfs-cache.outputs.cache-hit != 'true'
         run: bash scripts/build_rootfs.sh build/rootfs-cache/zagents-rootfs.tar.gz
