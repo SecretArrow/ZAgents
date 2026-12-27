@@ -18,14 +18,18 @@
 ///   Android 10+ W^X rule forbids exec() of app-data files, so the
 ///   binaries MUST ride in the APK's lib dir, exactly like
 ///   `libllamaserver.so`).
-/// * **The Ubuntu rootfs is downloaded ONCE** from the official
-///   cdimage.ubuntu.com Ubuntu Base release, pinned by SHA-256, and
-///   extracted under `<documents>/opencode-native/rootfs`. Keeping the
-///   33 MB tarball out of the APK leaves the sideload size unchanged.
-/// * **First boot provisions** python3 + nodejs + npm + the opencode CLI
-///   (official `https://opencode.ai/install` script, npm fallback), then
-///   `exec`s `opencode serve`. The provisioning shell echoes tagged log
-///   lines this class streams to the UI.
+/// * **v1.69.0: the Ubuntu rootfs is BUNDLED too.** release.yml builds
+///   a qemu-provisioned image (python3 + nodejs + npm + the opencode CLI
+///   installed at BUILD time inside the rootfs, apt caches cleaned, the
+///   provisioning stamp written) and ships it as
+///   `libzagents-rootfs.so` in the APK's lib dir. Installing OpenCode
+///   Native is now a pure OFFLINE unpack of that bundle: no download,
+///   no apt, no opencode.ai fetch at first start — the boot script
+///   finds the provisioning stamp and goes straight to serve. The
+///   historical download flow (official Ubuntu Base tarball, pinned by
+///   SHA-256) remains as the fallback for APKs built without the
+///   bundle (forks, dev builds), and its first boot still provisions
+///   over the network.
 /// * **Every later boot is instant**: the idempotent marker file
 ///   (`/root/.zagents/provisioned`) skips provisioning and goes straight
 ///   to serve.
@@ -42,7 +46,19 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, HttpStatus, IOSink, Platform, Process;
+import 'dart:io'
+    show
+        Directory,
+        File,
+        FileSystemEntity,
+        FileSystemEntityType,
+        HttpStatus,
+        IOSink,
+        Link,
+        Platform,
+        Process,
+        ProcessResult,
+        zlib;
 import 'dart:math';
 
 import 'package:archive/archive.dart';
@@ -225,6 +241,13 @@ class OpenCodeNativeRuntime {
   static const String kProotLoader = 'libproot-loader.so';
   static const String kProotLoader32 = 'libproot-loader-m32.so';
 
+  /// APK-carried PRE-PROVISIONED rootfs (v1.69.0): a gzip tar of an
+  /// Ubuntu 26.04 arm64 userland whose python3/nodejs/npm/opencode
+  /// install happened at BUILD time (scripts/build_rootfs.sh under
+  /// qemu), cached + shipped by release.yml as this jniLibs entry.
+  /// Present → [install] unpacks it and NEVER touches the network.
+  static const String kRootfsBundledAsset = 'libzagents-rootfs.so';
+
   /// First boot legitimately takes minutes (apt + opencode download);
   /// later boots answer within seconds. Both timings are injectable so
   /// unit tests drive the wait loop in milliseconds.
@@ -323,6 +346,11 @@ class OpenCodeNativeRuntime {
   /// Downloads, verifies and extracts the Ubuntu Base rootfs, then
   /// generates the serve password. Re-running on an installed runtime
   /// is a no-op success.
+  ///
+  /// v1.69.0 — the bundled pre-provisioned rootfs wins when the APK
+  /// carries it: the install is a pure offline unpack (see
+  /// [kRootfsBundledAsset]); the download flow below is the fallback
+  /// for builds without the bundle.
   Future<void> install() => _guarded<void>(() async {
     if (await isInstalled) {
       _emit(OpenCodeNativePhase.stopped, message: 'already installed');
@@ -334,6 +362,85 @@ class OpenCodeNativeRuntime {
     if (await rootfs.exists()) await rootfs.delete(recursive: true);
     await rootfs.create(recursive: true);
 
+    final bool ok;
+    final File? bundled = await _bundledRootfsFile();
+    if (bundled != null) {
+      ok = await _installFromBundle(bundled, rootfs);
+    } else {
+      ok = await _installFromDownload(root, rootfs);
+    }
+    if (!ok) return; // the failing step already emitted the error state
+
+    await (await _markerFile).writeAsString(
+      DateTime.now().toIso8601String(),
+      flush: true,
+    );
+
+    // Generate + persist the serve password exactly once.
+    await _loadPassword();
+
+    _emit(OpenCodeNativePhase.stopped, message: 'installed');
+  });
+
+  /// The bundled rootfs tarball inside this APK's native library dir,
+  /// or null when the build did not carry it (forks, dev builds — the
+  /// download fallback owns the install then).
+  Future<File?> _bundledRootfsFile() async {
+    final OpenCodeNativeInfo info = await _readNativeInfo();
+    final String? libDir = info.nativeLibraryDir;
+    if (libDir == null || libDir.isEmpty) return null;
+    final File bundled = File('$libDir/$kRootfsBundledAsset');
+    return await bundled.exists() ? bundled : null;
+  }
+
+  /// Unpacks the pre-provisioned bundle. Extraction tries the OS `tar`
+  /// first (streaming, RAM-flat, preserves symlinks + modes — Android's
+  /// toybox tar handles gzip), falls back to a streaming dart:io zlib
+  /// pass + plain `tar -xf`, and only then to the in-memory pure-Dart
+  /// decoder the download path uses. Returns false after emitting an
+  /// error state.
+  Future<bool> _installFromBundle(File bundled, Directory rootfs) async {
+    _emit(OpenCodeNativePhase.installing, message: 'extracting bundled rootfs');
+    final List<String> executables = <String>[];
+    // Tier 1: OS tar one-shot (the fast path on every modern platform).
+    try {
+      await _extractTarballOs(bundled, rootfs, gzip: true);
+      return true;
+    } catch (_) {
+      // fall through to tier 2
+    }
+    // Tier 2: streaming zlib decompress → plain tar → OS tar -xf. The
+    // plain-tar extraction works on tar builds that lack gzip support,
+    // and the dart:io zlib pass never holds the image in RAM.
+    final File plain = File('${(await _installRoot).path}/bundled-rootfs.tar');
+    try {
+      await _gunzipTo(bundled, plain);
+      try {
+        await _extractTarballOs(plain, rootfs, gzip: false);
+        return true;
+      } finally {
+        await plain.delete().catchError((Object _) => File(''));
+      }
+    } catch (_) {
+      // fall through to tier 3
+    }
+    // Tier 3: in-memory pure Dart (what the download path does) — small
+    // tarballs only, which is what tests and corrupted-file error paths
+    // realistically see.
+    try {
+      await _extractTarball(bundled, rootfs, executables);
+    } catch (e) {
+      _emit(OpenCodeNativePhase.error, message: 'extract failed: $e');
+      return false;
+    }
+    await _restoreExecBits(rootfs, executables);
+    return true;
+  }
+
+  /// The historical install source: downloads the pinned Ubuntu Base
+  /// tarball, verifies its SHA-256 and extracts it in memory. Kept for
+  /// APKs built without the bundled rootfs.
+  Future<bool> _installFromDownload(Directory root, Directory rootfs) async {
     _emit(OpenCodeNativePhase.installing, message: 'downloading', progress: 0);
     final File tarball = File('${root.path}/ubuntu-base.tar.gz');
     final IOSink sink = tarball.openWrite();
@@ -351,7 +458,7 @@ class OpenCodeNativeRuntime {
     } catch (e) {
       await sink.close().catchError((Object _) {});
       _emit(OpenCodeNativePhase.error, message: 'download failed: $e');
-      return;
+      return false;
     }
     await sink.flush();
     await sink.close();
@@ -362,25 +469,58 @@ class OpenCodeNativeRuntime {
       await _extractTarball(tarball, rootfs, executables);
     } catch (e) {
       _emit(OpenCodeNativePhase.error, message: 'extract failed: $e');
-      return;
+      return false;
     }
     await tarball.delete().catchError((Object _) => File(''));
     await _restoreExecBits(rootfs, executables);
-    await (await _markerFile).writeAsString(
-      DateTime.now().toIso8601String(),
-      flush: true,
-    );
+    return true;
+  }
 
-    // Generate + persist the serve password exactly once.
-    await _loadPassword();
+  /// OS-level tar extraction. [gzip] selects `-xzf` (compressed) or
+  /// `-xf` (plain); both preserve symlinks and file modes, which the
+  /// in-memory decoder path must (and now does) emulate.
+  Future<void> _extractTarballOs(
+    File tarball,
+    Directory target, {
+    required bool gzip,
+  }) async {
+    final ProcessResult result = await Process.run('tar', <String>[
+      gzip ? '-xzf' : '-xf',
+      tarball.path,
+      '-C',
+      target.path,
+    ]);
+    if (result.exitCode != 0) {
+      throw OpenCodeNativeException(
+        'tar exited ${result.exitCode}: ${result.stderr}',
+      );
+    }
+  }
 
-    _emit(OpenCodeNativePhase.stopped, message: 'installed');
-  });
+  /// Streams the gzip members of [gz] into [out] with dart:io's zlib
+  /// decoder — RAM-flat (no image-sized byte list), no external binary.
+  Future<void> _gunzipTo(File gz, File out) async {
+    final IOSink sink = out.openWrite();
+    try {
+      // pipe() closes the sink on success; the guarded close in the
+      // finally covers the error path (IOSink.close is idempotent).
+      await gz.openRead().transform(zlib.decoder).pipe(sink);
+    } finally {
+      await sink.close().catchError((Object _) {});
+    }
+  }
 
   /// Extracts the gzip tar into [target], refusing path escapes
   /// (`../`, absolute entries) — the tarball is remote content. Every
   /// entry whose tar mode carries an exec bit lands in [executables] so
   /// [_restoreExecBits] can re-mark it afterwards (dart:io has no chmod).
+  ///
+  /// v1.69.0 — symbolic-link entries are created AS LINKS. This matters
+  /// more than it looks: the Ubuntu Base rootfs carries usrmerge
+  /// symlinks (`/bin` → `usr/bin`, `/lib64` → `usr/lib64`...), and the
+  /// old "every non-file entry is a directory" branch turned each of
+  /// them into an EMPTY DIRECTORY — a guest with no `/bin/sh`. The OS
+  /// tar tiers (the bundled-rootfs fast path) were always correct.
   Future<void> _extractTarball(
     File tarball,
     Directory target,
@@ -394,7 +534,20 @@ class OpenCodeNativeRuntime {
       final String safeName = _safeEntryName(entry.name);
       if (safeName.isEmpty) continue;
       final String path = '${target.path}/$safeName';
-      if (entry.isFile) {
+      // NOTE: `isSymbolicLink` MUST be tested before `isFile` — in
+      // archive 4.x a symlink entry's `isFile` field is still true
+      // (TarDecoder maps typeflag '2' onto ArchiveFile.stream), so the
+      // flag is the only reliable discriminator.
+      if (entry.isSymbolicLink) {
+        final String targetName = entry.symbolicLink ?? '';
+        if (targetName.isEmpty) continue;
+        await File(path).parent.create(recursive: true);
+        final Link link = Link(path);
+        final FileSystemEntityType type = FileSystemEntity.typeSync(path);
+        if (type == FileSystemEntityType.notFound) {
+          await link.create(targetName, recursive: false);
+        }
+      } else if (entry.isFile) {
         final File file = File(path);
         await file.parent.create(recursive: true);
         await file.writeAsBytes(entry.content as List<int>, flush: false);
@@ -756,10 +909,24 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
       return;
     }
     if (!await isInstalled) {
-      throw const OpenCodeNativeException(
-        'OpenCode Native is not installed — open Settings → OpenCode '
-        'Native and press Install first',
-      );
+      // v1.69.0 — the bundled rootfs makes a first-touch install cheap
+      // AND offline, so the first chat message now unpacks + boots the
+      // machine instead of erroring. Without the bundle (forks, dev
+      // builds) the honest Settings-first error stands: a network
+      // install must stay an explicit user action.
+      final File? bundled = await _bundledRootfsFile();
+      if (bundled == null) {
+        throw const OpenCodeNativeException(
+          'OpenCode Native is not installed — open Settings → OpenCode '
+          'Native and press Install first',
+        );
+      }
+      await install();
+      if (!await isInstalled) {
+        throw OpenCodeNativeException(
+          'OpenCode Native auto-install failed: ${_state.message}',
+        );
+      }
     }
     await start();
   }

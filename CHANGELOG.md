@@ -4,6 +4,56 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.69.0 — OpenCode Native fully bundled: the whole Ubuntu machine rides in the APK
+
+The v1.68.0 embedded machine still fetched its world at setup time — the
+Ubuntu Base rootfs downloaded on install (33 MB) and apt + the opencode
+installer reaching the network on first boot. That's gone. The APK now
+carries the ENTIRE pre-provisioned environment, so OpenCode Native works
+from tap to serve with zero internet:
+
+* **A pre-provisioned rootfs built at BUILD time** (`scripts/build_rootfs.sh`):
+  the pinned Ubuntu Base 26.04.1 arm64 image is unpacked on the release
+  runner, provisioned UNDER QEMU (binfmt + `qemu-aarch64-static` chroot)
+  — `apt-get install python3 python3-pip nodejs npm curl ca-certificates
+  git`, the official opencode CLI installer with the npm fallback, the
+  `/root/.zagents/provisioned` stamp written, apt caches and lists
+  cleaned — then repacked and shipped as `jniLibs/arm64-v8a/
+  libzagents-rootfs.so` (the same native-lib trick as proot and
+  libllamaserver; `useLegacyPackaging` extracts it to nativeLibraryDir,
+  `keepDebugSymbols` keeps AGP's strip off the non-ELF payload). The
+  image is cached by the recipe hash — the ~20-minute provisioning only
+  reruns when the recipe changes. Hard gates in release.yml: gzip
+  magic, a rootfs-shaped tar listing, ≥30 MB size, and the in-APK
+  presence check; the script itself refuses to emit a bundle missing
+  python3/node/npm/the CLI/the stamp.
+* **The install is a pure offline unpack.** The runtime prefers the
+  bundled image and never touches the network: OS `tar -xzf` first
+  (streaming, RAM-flat, preserves symlinks and modes — Android's toybox
+  tar handles gzip), then a streaming dart:io zlib pass + plain
+  `tar -xf`, then the in-memory pure-Dart decoder as the last resort.
+  Because the bundle already contains the provisioning stamp, the boot
+  script skips apt entirely and `opencode serve` answers in seconds on
+  first run. The download flow stays as the fallback for APKs built
+  without the bundle (forks, dev builds).
+* **First-touch auto-install.** `ensureReady` no longer errors on a
+  not-installed runtime when the bundle is present: the first chat
+  message unpacks the machine and boots it — picking "OpenCode Native"
+  and sending one message is the whole setup. Without the bundle the
+  honest Settings-first error stands.
+* **The usrmerge symlink bug** (latent in v1.68.x, never hit before a
+  device install ran): the in-memory extractor turned every symlink
+  entry (`/bin` → `usr/bin`, `/lib64` → `usr/lib64`…) into an EMPTY
+  DIRECTORY — a guest with no `/bin/sh`. Symlinks are now created as
+  links (and `isSymbolicLink` is checked before `isFile` — in archive
+  4.x a symlink entry's `isFile` stays true), the OS-tar paths were
+  always correct, and tests pin both.
+* Settings' OpenCode Native subtitle now says the machine is bundled
+  and installs offline — localized in English, Bahasa Indonesia and
+  Spanish. 5 new tests pin the bundle contract (offline install with
+  the downloader never called, symlink survival, first-message
+  auto-install + boot, the download-path symlink fix, the asset name).
+
 ## v1.68.2 — the proot release-gate fix: loader-m32 is 32-bit ARM by design
 
 The v1.68.1 tag sailed through the quality gate (the v1.68.0 flake fix

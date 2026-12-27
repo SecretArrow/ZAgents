@@ -2001,9 +2001,10 @@ class AppStringsEs implements AppStrings {
   String get opencodeNativeSectionTitle => 'OpenCode Native';
   @override
   String get opencodeNativeSectionSubtitle =>
-      'Una máquina Ubuntu 26.04 completa (proot, sin root) con el CLI de '
-      'opencode, python3 y nodejs integrada en la app: el proveedor es '
-      'un Linux real que la IA maneja sola';
+      'Una máquina Ubuntu 26.04 completa (proot, sin root) VIENE '
+      'EMPAQUETADA en este APK con el CLI de opencode, python3 y nodejs '
+      'preinstalados: Instalar solo la descomprime sin conexión, y el '
+      'proveedor es un Linux real que la IA maneja sola';
   @override
   String get opencodeNativeStatusNotInstalled => 'No instalado';
   @override

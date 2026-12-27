@@ -29,7 +29,10 @@ jobs:
     # v1.51.0 — 45 -> 90: the first cold run also cross-compiles llama-server
     # for two ABIs (~20-30 min) before the APK/AAB builds; cached runs add
     # only seconds.
-    timeout-minutes: 90
+    # v1.69.0 — 90 -> 150: the first cold run now also provisions the
+    # bundled OpenCode Native rootfs under qemu (~15-25 min) before the
+    # APK/AAB builds; cached runs add only seconds.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -250,6 +253,60 @@ jobs:
             exit 1
           fi
 
+      # v1.69.0 — the BUNDLED OpenCode Native rootfs: a qemu-provisioned
+      # Ubuntu 26.04 arm64 image (python3 + nodejs + npm + the opencode CLI
+      # installed at build time, caches cleaned, the provisioning stamp
+      # written) that rides in the APK as libzagents-rootfs.so. Install
+      # becomes a pure offline unpack — no download, no apt, no
+      # opencode.ai fetch at first start. Cached by the recipe hash, so
+      # the ~20-minute qemu provisioning only reruns when the recipe
+      # changes.
+      - name: Build bundled rootfs cache
+        id: rootfs-cache
+        uses: actions/cache@v4
+        with:
+          path: build/rootfs-cache/zagents-rootfs.tar.gz
+          key: zagents-rootfs-v1-${{ hashFiles('scripts/build_rootfs.sh') }}
+
+      - name: Provision bundled rootfs (cold only)
+        if: steps.rootfs-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build_rootfs.sh build/rootfs-cache/zagents-rootfs.tar.gz
+
+      - name: Inject bundled rootfs (arm64-v8a)
+        run: |
+          set -euo pipefail
+          TARBALL=build/rootfs-cache/zagents-rootfs.tar.gz
+          if [ ! -f "$TARBALL" ]; then
+            echo "::error::$TARBALL missing — neither the cache nor the provisioning step produced the bundled rootfs."
+            exit 1
+          fi
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp "$TARBALL" android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so
+          FILE_OUT=$(file -b android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so)
+          echo "arm64-v8a libzagents-rootfs.so: $FILE_OUT"
+          if ! echo "$FILE_OUT" | grep -q 'gzip compressed data'; then
+            echo "::error::libzagents-rootfs.so is not the gzip rootfs bundle: $FILE_OUT"
+            exit 1
+          fi
+          # The bundle must be a TAR the app can unpack: list the first
+          # entries through the gzip stream (also fails on corruption).
+          FIRST_ENTRY=$(tar -tzf android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so | head -n 2 | tail -n 1)
+          echo "first entry: $FIRST_ENTRY"
+          case "$FIRST_ENTRY" in
+            bin/|usr/|etc/|home/|root/|srv/|opt/|var/|run/|boot/|dev/|proc/|sys/|mnt/|media/|tmp/|lib/|lib64/|sbin/|\./bin/|\./usr/|\./etc/|\./root/|\./var/|\./run/|\./tmp/|\./lib/|\./sbin/)
+              ;;
+            *)
+              echo "::error::unexpected first tar entry '$FIRST_ENTRY' — not a rootfs layout"
+              exit 1
+              ;;
+          esac
+          SIZE=$(stat -c%s android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so)
+          echo "bundled rootfs: $SIZE bytes"
+          if [ "$SIZE" -lt 31457280 ]; then
+            echo "::error::libzagents-rootfs.so is only $SIZE bytes (< 30 MB) — the provisioned payload is missing."
+            exit 1
+          fi
+
       - name: Build release APK (universal)
         env:
           # Passed straight from secrets: never written to $GITHUB_ENV.
@@ -293,18 +350,26 @@ jobs:
       # v1.68.0 — same regression-guard style for the proot runtime: the
       # OpenCode Native embedded machine cannot boot without these three
       # files, so an APK lacking them is a broken feature, not a warning.
+      # v1.69.0 — and the bundled pre-provisioned rootfs: without it the
+      # OpenCode Native install needs a download at first start, which is
+      # exactly what this release removed.
       - name: Verify proot runtime inside universal APK
         run: |
           set -euo pipefail
           APK="build/app/outputs/flutter-apk/app-release.apk"
-          for ENTRY in libproot.so libproot-loader.so libproot-loader-m32.so; do
+          for ENTRY in libproot.so libproot-loader.so libproot-loader-m32.so libzagents-rootfs.so; do
             LINE=$(unzip -l "$APK" "lib/arm64-v8a/$ENTRY" | tail -n +4 | head -n 1 || true)
             echo "arm64-v8a $ENTRY entry: $LINE"
             if [ -z "$(echo "$LINE" | awk '{print $1}')" ]; then
-              echo "::error::lib/arm64-v8a/$ENTRY is missing from $APK — OpenCode Native cannot run."
+              echo "::error::lib/arm64-v8a/$ENTRY is missing from $APK — OpenCode Native cannot run offline."
               exit 1
             fi
           done
+          SIZE=$(unzip -l "$APK" "lib/arm64-v8a/libzagents-rootfs.so" | tail -n +4 | head -n 1 | awk '{print $1}')
+          if [ -z "$SIZE" ] || [ "$SIZE" -lt 31457280 ]; then
+            echo "::error::libzagents-rootfs.so inside $APK is missing or < 30 MB ($SIZE) — refusing to publish a broken OpenCode Native bundle."
+            exit 1
+          fi
 
       # v1.41.4 — also ship per-ABI splits (arm64-v8a, armeabi-v7a, x86_64).
       # Same signing key, smaller downloads; the universal APK stays as the

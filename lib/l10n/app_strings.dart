@@ -3077,8 +3077,9 @@ class AppStringsEn implements AppStrings {
   String get opencodeNativeSectionTitle => 'OpenCode Native';
   @override
   String get opencodeNativeSectionSubtitle =>
-      'An entire Ubuntu 26.04 machine (proot, no root needed) with the '
-      'opencode CLI, python3 and nodejs embedded in the app — the '
+      'An entire Ubuntu 26.04 machine (proot, no root needed) BUNDLED in '
+      'this APK with the opencode CLI, python3 and nodejs '
+      'pre-provisioned — Install just unpacks it offline, and the '
       'provider is a real Linux box the AI drives itself';
   @override
   String get opencodeNativeStatusNotInstalled => 'Not installed';
@@ -5310,9 +5311,10 @@ class AppStringsId implements AppStrings {
   String get opencodeNativeSectionTitle => 'OpenCode Native';
   @override
   String get opencodeNativeSectionSubtitle =>
-      'Mesin Ubuntu 26.04 utuh (proot, tanpa root) dengan opencode CLI, '
-      'python3, dan nodejs tertanam di dalam app — provider-nya adalah '
-      'Linux beneran yang dikendarai AI sendiri';
+      'Mesin Ubuntu 26.04 utuh (proot, tanpa root) sudah TERBUNDel di '
+      'APK ini dengan opencode CLI, python3, dan nodejs yang sudah '
+      'ter-provision — Install hanya membongkarnya secara offline, dan '
+      'provider-nya adalah Linux beneran yang dikendarai AI sendiri';
   @override
   String get opencodeNativeStatusNotInstalled => 'Belum terpasang';
   @override

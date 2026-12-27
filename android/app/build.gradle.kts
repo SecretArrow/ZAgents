@@ -89,12 +89,21 @@ android {
     // is a PIE executable that boots the embedded Ubuntu rootfs of the
     // OpenCode Native provider, and its loaders must stay byte-exact
     // for ptrace to work.
+    //
+    // v1.69.0 — libzagents-rootfs.so is NOT an ELF at all: it is the
+    // pre-provisioned Ubuntu arm64 rootfs .tar.gz bundled into the APK
+    // (the OpenCode Native install becomes a pure offline unpack).
+    // AGP's strip pass must never touch it — hence keepDebugSymbols —
+    // and legacy packaging extracts it to nativeLibraryDir like the
+    // rest of the embedded runtime.
     packaging {
         jniLibs {
             keepDebugSymbols.add("**/libllamaserver.so")
             keepDebugSymbols.add("libllamaserver.so")
             keepDebugSymbols.add("**/libproot*.so")
             keepDebugSymbols.add("libproot*.so")
+            keepDebugSymbols.add("**/libzagents-rootfs.so")
+            keepDebugSymbols.add("libzagents-rootfs.so")
             useLegacyPackaging = true
         }
     }

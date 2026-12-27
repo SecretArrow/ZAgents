@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:io' show Directory, File, IOSink;
+import 'dart:io'
+    show Directory, File, FileSystemEntityType, FileSystemEntity, IOSink;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -44,6 +45,10 @@ void main() {
     test('serve port is 4097 — never the paired-server default 4096', () {
       expect(OpenCodeNativeRuntime.kServePort, 4097);
       expect(OpenCodeNativeRuntime.kServePort, isNot(4096));
+    });
+
+    test('bundled rootfs asset is the jniLibs entry release.yml injects', () {
+      expect(OpenCodeNativeRuntime.kRootfsBundledAsset, 'libzagents-rootfs.so');
     });
   });
 
@@ -475,6 +480,122 @@ void main() {
         );
       },
     );
+
+    // ---- v1.69.0: the BUNDLED pre-provisioned rootfs -----------------
+
+    test(
+      'a bundled rootfs installs OFFLINE — downloader never called',
+      () async {
+        // The APK carries the pre-provisioned image in nativeLibraryDir.
+        await File('${prootDir.path}/libzagents-rootfs.so')
+            .writeAsBytes(buildFakeBundledRootfs());
+        int downloadCalls = 0;
+        final OpenCodeNativeRuntime runtime = buildRuntime(
+          downloader:
+              (
+                Uri url,
+                String sha,
+                IOSink sink,
+                void Function(double?) progress,
+              ) async {
+                downloadCalls++;
+                throw StateError('the bundled install must never download');
+              },
+        );
+
+        await runtime.install();
+
+        expect(downloadCalls, 0);
+        expect(runtime.state.phase, OpenCodeNativePhase.stopped);
+        expect(runtime.state.message, 'installed');
+        // The provisioned payload survived the unpack (the OS tar path).
+        expect(
+          File('${dirFactoryPath()}/rootfs/usr/bin/python3').existsSync(),
+          isTrue,
+        );
+        expect(
+          File('${dirFactoryPath()}/rootfs/root/.zagents/provisioned')
+              .existsSync(),
+          isTrue,
+          reason: 'the stamp is what makes the first boot skip apt entirely',
+        );
+        // Marker + password behave like any other install.
+        expect(
+          File('${dirFactoryPath()}/installed.marker').existsSync(),
+          isTrue,
+        );
+        expect(
+          File('${dirFactoryPath()}/password').readAsStringSync(),
+          'fixed-password-123',
+        );
+      },
+    );
+
+    test(
+      'the bundled usrmerge symlink stays a link (never an empty dir)',
+      () async {
+        await File('${prootDir.path}/libzagents-rootfs.so')
+            .writeAsBytes(buildFakeBundledRootfs());
+        final OpenCodeNativeRuntime runtime = buildRuntime();
+        await runtime.install();
+        expect(
+          FileSystemEntity.typeSync(
+            '${dirFactoryPath()}/rootfs/bin',
+            followLinks: false,
+          ),
+          FileSystemEntityType.link,
+          reason:
+              'usrmerge symlinks must survive the unpack — the old '
+              'non-file branch made /bin an EMPTY DIRECTORY (no /bin/sh)',
+        );
+      },
+    );
+
+    test('first message auto-installs from the bundle, then boots', () async {
+      await File('${prootDir.path}/libzagents-rootfs.so')
+          .writeAsBytes(buildFakeBundledRootfs());
+      final _RecordingLauncher recorder = _RecordingLauncher(dirFactoryPath());
+      final OpenCodeNativeRuntime runtime = buildRuntime(
+        launcher: recorder.launch,
+      );
+
+      // NOT installed — the bundle makes ensureReady self-serve.
+      await runtime.ensureReady();
+
+      expect(recorder.timesLaunched, 1);
+      expect(runtime.state.phase, OpenCodeNativePhase.running);
+      expect(File('${dirFactoryPath()}/installed.marker').existsSync(), isTrue);
+    });
+
+    test(
+      'the download-path extractor creates symlinks as links (v1.69.0 fix)',
+      () async {
+        final OpenCodeNativeRuntime runtime = buildRuntime(
+          downloader:
+              (
+                Uri url,
+                String sha,
+                IOSink sink,
+                void Function(double?) progress,
+              ) async {
+                writeFakeTarWithSymlink(sink);
+              },
+        );
+        await runtime.install();
+        expect(
+          FileSystemEntity.typeSync(
+            '${dirFactoryPath()}/rootfs/bin',
+            followLinks: false,
+          ),
+          FileSystemEntityType.link,
+        );
+        expect(
+          File('${dirFactoryPath()}/rootfs/usr/bin/sh').existsSync(),
+          isTrue,
+        );
+        expect(runtime.state.message, 'installed');
+      },
+    );
   });
 }
 
@@ -492,6 +613,41 @@ void writeFakeTar(IOSink sink) {
   archive.add(sh);
   final List<int> tar = TarEncoder().encode(archive);
   sink.add(GZipEncoder().encode(tar));
+}
+
+/// A download-path tarball that carries a usrmerge-style symlink: the
+/// in-memory extractor must create it as a LINK, not an empty directory.
+void writeFakeTarWithSymlink(IOSink sink) {
+  final Archive archive = Archive();
+  final ArchiveFile sh = ArchiveFile(
+    'usr/bin/sh',
+    4,
+    Uint8List.fromList(<int>[1, 2, 3, 4]),
+  )..mode = 0x1ED;
+  archive.add(sh);
+  archive.add(ArchiveFile.symlink('bin', 'usr/bin'));
+  sink.add(GZipEncoder().encode(TarEncoder().encode(archive)));
+}
+
+/// The fake PRE-PROVISIONED bundle: the payload (python3) + the
+/// provisioning stamp the boot script skips on + the usrmerge `bin`
+/// symlink — the essentials a real build_rootfs.sh bundle carries.
+Uint8List buildFakeBundledRootfs() {
+  final Archive archive = Archive();
+  final ArchiveFile py = ArchiveFile(
+    'usr/bin/python3',
+    2,
+    Uint8List.fromList(<int>[1, 2]),
+  )..mode = 0x1ED;
+  archive.add(py);
+  final ArchiveFile stamp = ArchiveFile(
+    'root/.zagents/provisioned',
+    0,
+    Uint8List(0),
+  )..mode = 0x1A4;
+  archive.add(stamp);
+  archive.add(ArchiveFile.symlink('bin', 'usr/bin'));
+  return Uint8List.fromList(GZipEncoder().encode(TarEncoder().encode(archive)));
 }
 
 /// A downloader that "downloads" instantly: writes a valid fake tar to

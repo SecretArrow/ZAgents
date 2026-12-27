@@ -36,9 +36,10 @@ No Termux, no PC, no paired server, no root.
 | Piece | Source | Integrity |
 | --- | --- | --- |
 | proot + loaders (arm64) | `github.com/ahmed-alnassif/proot` release `v26.10.08-a179d3e` (Android NDK r29 build, statically linked talloc) | SHA-256 checked by `release.yml` at build time; ARM-aarch64 ELF check; APK-contents check after the build |
-| Ubuntu rootfs | `cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-arm64.tar.gz` (official Ubuntu Base, 33 MB) | SHA-256 `5a1906…19fd` from the release's SHA256SUMS, verified by the runtime before extraction |
-| opencode CLI | official installer `https://opencode.ai/install` (npm `opencode-ai@latest` fallback) | installed inside the guest on first boot |
-| python3 + nodejs + npm | Ubuntu 26.04 apt archive | installed inside the guest on first boot |
+| Ubuntu rootfs — BUNDLED (v1.69.0) | `scripts/build_rootfs.sh` provisions the pinned Ubuntu Base 26.04.1 arm64 image under qemu at BUILD time (python3 + nodejs + npm + opencode CLI preinstalled, caches cleaned, the `/root/.zagents/provisioned` stamp written) and release.yml ships the result as `jniLibs/arm64-v8a/libzagents-rootfs.so` | recipe-hash cache; gzip + tar listing + ≥30 MB size checks in `release.yml`; the app unpacks it OFFLINE |
+| Ubuntu rootfs — download fallback | `cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-arm64.tar.gz` (official Ubuntu Base, 33 MB) | SHA-256 `5a1906…19fd` from the release's SHA256SUMS, verified by the runtime before extraction |
+| opencode CLI | bundled in the pre-provisioned rootfs; the fallback rootfs installs it on first boot (official `https://opencode.ai/install`, npm `opencode-ai@latest` fallback) | build-time sanity gate asserts the CLI exists inside the bundle |
+| python3 + nodejs + npm | bundled in the pre-provisioned rootfs; the fallback rootfs installs them on first boot from the Ubuntu 26.04 apt archive | build-time sanity gate asserts python3/node/npm exist inside the bundle |
 
 The URLs and digests are constants in
 `lib/services/opencode_native_runtime.dart` (`kRootfsUrl`, `kRootfsSha256`)
@@ -46,12 +47,21 @@ and in `.github/workflows/release.yml`.
 
 ## Life of the machine
 
-1. **Install (Settings → OpenCode Native → Install).** Downloads the
-   rootfs with live progress, verifies the digest, extracts it under
-   `<app documents>/opencode-native/rootfs` (path-escape-safe), restores
-   exec bits (chunked `chmod a+x` through `/system/bin/chmod` — dart:io
-   has no chmod), generates the serve password and writes it into the
-   "OpenCode Native" provider preset's apiKey.
+1. **Install (Settings → OpenCode Native → Install).** v1.69.0: when
+   the APK carries `libzagents-rootfs.so`, the install is a pure
+   OFFLINE unpack of that pre-provisioned bundle — OS `tar -xzf`
+   (streaming, RAM-flat, symlink/mode-preserving), falling back to a
+   dart:io zlib pass + plain `tar -xf`, then to the in-memory decoder —
+   with NO download, NO apt and NO opencode.ai fetch. Without the
+   bundle (forks, dev builds) the classic flow still applies: download
+   the rootfs with live progress, verify the digest, extract it under
+   `<app documents>/opencode-native/rootfs` (path-escape-safe, symlinks
+   created as links since v1.69.0), restore exec bits (chunked
+   `chmod a+x` through `/system/bin/chmod` — dart:io has no chmod),
+   generate the serve password and write it into the "OpenCode Native"
+   provider preset's apiKey. The bundled image already carries the
+   provisioning stamp, so its first boot skips apt entirely; the
+   downloaded fallback provisions on first boot.
 2. **First start.** Writes `/etc/resolv.conf` from the DNS servers the
    `zagents/native` channel reports (public fallbacks keep apt working),
    drops the idempotent `/root/.zagents/boot.sh`, then launches:
