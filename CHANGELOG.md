@@ -4,6 +4,28 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.69.2 — the release-gate fix: binfmt's F-flag needs no host qemu file
+
+The v1.69.1 run got one step further (setup-qemu-action GREEN) and
+still died at provisioning — on the script's own assertion:
+
+```
+::error::/usr/bin/qemu-aarch64-static missing
+```
+
+Wrong assertion. docker/setup-qemu-action registers binfmt with the
+F-flag: the kernel OPENS the interpreter at registration time and
+holds the descriptor, so foreign-arch execs resolve EVERYWHERE —
+chroot included — and the interpreter file never has to exist on the
+host (the tonistiigi/binfmt flow deliberately leaves it that way).
+
+* `build_rootfs.sh` now asserts ONLY the binfmt handler
+  (`/proc/sys/fs/binfmt_misc/qemu-aarch64`), drops the host-file
+  check, and no longer copies the qemu binary into the chroot (nothing
+  to copy, nothing to clean up before packing).
+* No app code changed beyond the version constant (`kAppVersion`
+  1.69.2, pubspec 1.69.2+110).
+
 ## v1.69.1 — the release-gate fix: arm64 binfmt comes from setup-qemu-action, not apt
 
 The v1.69.0 tag's Release run died at the new rootfs provisioning step

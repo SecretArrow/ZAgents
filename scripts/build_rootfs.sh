@@ -9,10 +9,12 @@
 # app's OpenCode Native install becomes a pure OFFLINE unpack: no download,
 # no apt, no opencode.ai fetch at first start.
 #
-# How the arm64 provisioning works on an x86_64 runner: qemu-user-static
-# registers binfmt handlers, so `chroot <rootfs>` transparently executes the
-# guest's arm64 binaries with qemu-aarch64-static — the standard way CI
-# provisions foreign-arch rootfs images without an emulator.
+# How the arm64 provisioning works on an x86_64 runner:
+# docker/setup-qemu-action registers binfmt_misc handlers with the
+# F-flag (the kernel holds the interpreter's file descriptor from
+# registration time), so `chroot <rootfs>` transparently executes the
+# guest's arm64 binaries — the standard way CI provisions foreign-arch
+# rootfs images without an emulator.
 #
 # Cache contract (release.yml): the output is keyed by the hash of THIS
 # script, so any recipe change rebuilds the image.
@@ -41,14 +43,14 @@ echo "$ROOTFS_SHA256  $WORK/base.tar.gz" | sha256sum --check
 
 # --- 2. qemu binfmt for the arm64 guest --------------------------------
 # release.yml registers the arm64 binfmt handler with
-# docker/setup-qemu-action (the tonistiigi/binfmt flow, which also drops
-# the qemu-aarch64-static binary into the host's /usr/bin). The apt
-# route is NOT used: on current runner images 'qemu-user-static' often
-# has no installation candidate (v1.69.1 learned this the hard way).
-if [ ! -f /usr/bin/qemu-aarch64-static ]; then
-  echo "::error::/usr/bin/qemu-aarch64-static missing — run docker/setup-qemu-action before this script"
-  exit 1
-fi
+# docker/setup-qemu-action (the tonistiigi/binfmt flow, the F-flag:
+# the kernel opens the interpreter at registration, so foreign-arch
+# execs work EVERYWHERE — chroot included — even though
+# /usr/bin/qemu-aarch64-static does NOT exist on the host). The apt
+# route is not used: on current runner images 'qemu-user-static' has
+# no installation candidate (v1.69.1), and the v1.69.2 attempt learned
+# the host-file assertion was wrong too — the handler file is the
+# only thing that must (and does) exist.
 if [ ! -f /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
   echo "::error::arm64 binfmt handler not registered — run docker/setup-qemu-action before this script"
   exit 1
@@ -72,7 +74,8 @@ cp /etc/resolv.conf "$WORK/rootfs/etc/resolv.conf" 2>/dev/null \
       > "$WORK/rootfs/etc/resolv.conf"
 
 # --- 6. provision inside the guest --------------------------------------
-sudo cp /usr/bin/qemu-aarch64-static "$WORK/rootfs/usr/bin/"
+# No qemu binary needs copying into the rootfs: the F-flag binfmt
+# handler resolves execve transparently inside the chroot.
 sudo chroot "$WORK/rootfs" /usr/bin/env -i \
   HOME=/root TERM=xterm LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
@@ -111,8 +114,7 @@ for F in "$GUEST_OC" usr/bin/python3 usr/bin/node \
   fi
 done
 
-# --- 8. strip the chroom, pack -----------------------------------------
-sudo rm -f "$WORK/rootfs/usr/bin/qemu-aarch64-static"
+# --- 8. strip the chroot residue, pack ----------------------------------
 rm -f "$WORK/rootfs/etc/resolv.conf"
 
 echo "==> packing $OUT"
