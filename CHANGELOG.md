@@ -4,6 +4,34 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.68.2 — the proot release-gate fix: loader-m32 is 32-bit ARM by design
+
+The v1.68.1 tag sailed through the quality gate (the v1.68.0 flake fix
+held) but died at the NEXT gate: the release workflow's proot
+verification demanded all three injected binaries be aarch64 ELFs —
+and `libproot-loader-m32.so` failed it with:
+
+```
+ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), statically linked
+```
+
+That is not a broken artifact; it is the file working as designed.
+`loader-m32` is proot's 32-bit ARM companion loader, exec'd only when
+proot needs to trace a 32-bit-personality child — the exact pair
+Termux and proot-distro have always shipped. The pinned upstream
+release (same tag, same SHA-256, verified `OK` by the workflow itself)
+is correct; the check was wrong.
+
+* `release.yml` now verifies each proot file against its OWN expected
+  machine: `libproot.so` and `libproot-loader.so` must be
+  `ARM aarch64`, while `libproot-loader-m32.so` must be the 32-bit ARM
+  ELF (`ELF 32-bit LSB executable, ARM`). The packaging guards were
+  already right (`**/libproot*.so` keepDebugSymbols +
+  `useLegacyPackaging`), so nothing else changes — the built APK is
+  byte-identical to what v1.68.1 would have shipped.
+* No app code changed beyond the version constant (`kAppVersion`
+  1.68.2, pubspec 1.68.2+107).
+
 ## v1.68.1 — the release-gate fix for v1.68.0
 
 The v1.68.0 tag's Release workflow died in the quality gate on a

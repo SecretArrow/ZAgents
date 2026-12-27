@@ -229,7 +229,7 @@ jobs:
           cp /tmp/proot-extracted/proot      android/app/src/main/jniLibs/arm64-v8a/libproot.so
           cp /tmp/proot-extracted/loader     android/app/src/main/jniLibs/arm64-v8a/libproot-loader.so
           cp /tmp/proot-extracted/loader-m32 android/app/src/main/jniLibs/arm64-v8a/libproot-loader-m32.so
-          for SO in libproot.so libproot-loader.so libproot-loader-m32.so; do
+          for SO in libproot.so libproot-loader.so; do
             FILE_OUT=$(file -b "android/app/src/main/jniLibs/arm64-v8a/$SO")
             echo "arm64-v8a $SO: $FILE_OUT"
             if ! echo "$FILE_OUT" | grep -q 'ARM aarch64'; then
@@ -237,6 +237,18 @@ jobs:
               exit 1
             fi
           done
+          # v1.68.2 — loader-m32 is the 32-bit ARM companion loader BY
+          # DESIGN: proot execs it to trace 32-bit-personality children
+          # (the same pair Termux/proot-distro ship). Demanding aarch64
+          # here is what killed the v1.68.1 release at this exact gate —
+          # the pinned artifact is correct, the check was wrong.
+          M32="android/app/src/main/jniLibs/arm64-v8a/libproot-loader-m32.so"
+          M32_OUT=$(file -b "$M32")
+          echo "arm64-v8a libproot-loader-m32.so: $M32_OUT"
+          if ! echo "$M32_OUT" | grep -q 'ELF 32-bit LSB executable, ARM'; then
+            echo "::error::libproot-loader-m32.so is not the expected 32-bit ARM ELF: $M32_OUT"
+            exit 1
+          fi
 
       - name: Build release APK (universal)
         env:
