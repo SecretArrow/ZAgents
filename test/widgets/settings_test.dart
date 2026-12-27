@@ -130,6 +130,32 @@ void main() {
     expect(find.byType(ProvidersScreen), findsOneWidget);
   }
 
+  /// v1.68.0 — OpenCode Native now leads the provider list, so every
+  /// card below it shifted one slot down: the Z.AI card (5th of the
+  /// lazy page-0 list) is never BUILT in the 600-px test viewport, and
+  /// the InferHub card (4th) sits low enough that its bottom edge is
+  /// eaten by the pager row. Scopes the drag to the providers page's
+  /// OWN scrollable — the settings route below the pushed page stays
+  /// mounted (offstage), so `Scrollable.first` would drag the WRONG
+  /// list and never build the target card.
+  Future<void> revealProvider(WidgetTester tester, Finder finder) async {
+    await tester.scrollUntilVisible(
+      finder,
+      120,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('providers-list-page-0')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+  }
+
   testWidgets('settings shows a compact provider tile (no cramped fields)', (
     WidgetTester tester,
   ) async {
@@ -366,17 +392,10 @@ void main() {
     expect(find.byKey(const Key('provider-InferHub')), findsOneWidget);
 
     // Activating a provider copies its stored values into the connection.
-    // v1.55.0: OpenCode Serve leads the list, so Z.AI's card is the last
-    // visible one — its use button sits exactly on the viewport's bottom
-    // edge, where the pager row below it eats the tap. Scroll the card
-    // into view, then drag the list up so the button clears the edge.
-    await tester.ensureVisible(find.byKey(const Key('use-provider-Z.AI')));
-    await tester.pump();
-    await tester.drag(
-      find.byKey(const Key('providers-list-page-0')),
-      const Offset(0, -96),
-    );
-    await tester.pumpAndSettle();
+    // v1.68.0: OpenCode Native leads the list, so Z.AI's card is the 5th
+    // of the lazy page-0 list and never builds in the viewport until the
+    // list is scrolled — the reveal helper does that in one step.
+    await revealProvider(tester, find.byKey(const Key('use-provider-Z.AI')));
     await tester.tap(find.byKey(const Key('use-provider-Z.AI')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -399,6 +418,9 @@ void main() {
     expect(container.read(settingsProvider).providerName, 'OpenRouter');
 
     // Long-press opens the confirmation dialog (the editor must NOT open).
+    // v1.68.0: InferHub sits 4th (one slot lower than in v1.55.0) — reveal
+    // it first so the pager row cannot eat the press.
+    await revealProvider(tester, find.byKey(const Key('provider-InferHub')));
     await tester.longPress(find.byKey(const Key('provider-InferHub')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -457,7 +479,9 @@ void main() {
     final ProviderContainer container = await openSettings(tester);
     await openProviders(tester);
 
-    // Open the full-screen editor for InferHub.
+    // Open the full-screen editor for InferHub (v1.68.0: revealed first —
+    // the shifted card would otherwise be eaten by the pager row).
+    await revealProvider(tester, find.byKey(const Key('provider-InferHub')));
     await tester.tap(find.byKey(const Key('provider-InferHub')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -563,16 +587,10 @@ void main() {
     final ProviderContainer container = await openSettings(tester);
     await openProviders(tester);
 
-    // Activate Z.AI first (v1.55.0: OpenCode Serve leads the list, so the
-    // Z.AI use button sits on the viewport's bottom edge where the pager
-    // row eats the tap — scroll in, then drag the list up to clear it).
-    await tester.ensureVisible(find.byKey(const Key('use-provider-Z.AI')));
-    await tester.pump();
-    await tester.drag(
-      find.byKey(const Key('providers-list-page-0')),
-      const Offset(0, -96),
-    );
-    await tester.pumpAndSettle();
+    // Activate Z.AI first (v1.68.0: the card is the lazy page-0 list's 5th
+    // entry — it never builds until the list is scrolled, so the reveal
+    // helper is REQUIRED before the use-button tap).
+    await revealProvider(tester, find.byKey(const Key('use-provider-Z.AI')));
     await tester.tap(find.byKey(const Key('use-provider-Z.AI')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -664,9 +682,9 @@ void main() {
       find.text('A provider with this name already exists.'),
       findsOneWidget,
     );
-    // Local AI joined the built-in preset list (v1.51.0) and OpenCode
-    // Serve leads it (v1.55.0): 11 presets.
-    expect(container.read(settingsProvider).presets.length, 11);
+    // OpenCode Native joined the built-in preset list (v1.68.0) and leads
+    // it: 12 presets.
+    expect(container.read(settingsProvider).presets.length, 12);
   });
 
   testWidgets('local AI tile sits directly below the cron jobs tile', (
@@ -833,6 +851,42 @@ void main() {
       const Duration(seconds: 15),
     );
     expect(find.byKey(const Key('provider-OpenRouter')), findsOneWidget);
+  });
+
+  testWidgets('OpenCode Native section shows status + install action '
+      '(v1.68.0)', (WidgetTester tester) async {
+    await openSettings(tester);
+
+    // The section sits at the list's END (under Avatar) — reveal it like
+    // every other below-fold section.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('opencode-native-status-tile')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+
+    // The runtime starts not-installed: the status tile + the Install
+    // button are the section's face; Start/Stop stay hidden.
+    expect(
+      find.byKey(const Key('opencode-native-status-tile')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('opencode-native-install-btn')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('opencode-native-start-btn')), findsNothing);
+    expect(find.byKey(const Key('opencode-native-stop-btn')), findsNothing);
+    // Not installed yet — no uninstall affordance either.
+    expect(
+      find.byKey(const Key('opencode-native-uninstall-btn')),
+      findsNothing,
+    );
   });
 
   testWidgets('user-agent mode dropdown persists the selection', (

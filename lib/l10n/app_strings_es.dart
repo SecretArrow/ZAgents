@@ -298,6 +298,8 @@ class AppStringsEs implements AppStrings {
 
   @override
   String get engineOpenCodeServe => 'OpenCode Serve';
+  @override
+  String get engineOpenCodeNative => 'OpenCode Native (integrado)';
 
   @override
   String get opencodePasswordHint =>
@@ -1993,6 +1995,43 @@ class AppStringsEs implements AppStrings {
   @override
   String get opencodeTasksTileSubtitle =>
       'Delega objetivos a la VM de opencode serve';
+
+  // -- OpenCode Native runtime (v1.68.0) --------------------------------
+  @override
+  String get opencodeNativeSectionTitle => 'OpenCode Native';
+  @override
+  String get opencodeNativeSectionSubtitle =>
+      'Una máquina Ubuntu 26.04 completa (proot, sin root) con el CLI de '
+      'opencode, python3 y nodejs integrada en la app: el proveedor es '
+      'un Linux real que la IA maneja sola';
+  @override
+  String get opencodeNativeStatusNotInstalled => 'No instalado';
+  @override
+  String get opencodeNativeStatusInstalling => 'Instalando…';
+  @override
+  String get opencodeNativeStatusStopped => 'Instalado · detenido';
+  @override
+  String get opencodeNativeStatusStarting => 'Arrancando la máquina integrada…';
+  @override
+  String get opencodeNativeStatusRunning => 'Corriendo en 127.0.0.1:4097';
+  @override
+  String get opencodeNativeStatusError => 'Error';
+  @override
+  String get opencodeNativeInstallAction => 'Instalar';
+  @override
+  String get opencodeNativeStartAction => 'Iniciar';
+  @override
+  String get opencodeNativeStopAction => 'Detener';
+  @override
+  String get opencodeNativeUninstallAction => 'Desinstalar';
+  @override
+  String get opencodeNativeUninstallTitle => '¿Quitar la máquina integrada?';
+  @override
+  String get opencodeNativeUninstallBody =>
+      'Se borra el rootfs de Ubuntu, las herramientas aprovisionadas y '
+      'la contraseña de serve (unos 700 MB). Tus chats no se tocan.';
+  @override
+  String get opencodeNativeLogTile => 'Registro de arranque';
   @override
   String opencodeConnectionOk(String version) => 'Conectado · $version';
   @override

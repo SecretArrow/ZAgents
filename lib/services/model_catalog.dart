@@ -52,7 +52,8 @@ class ModelCatalogException implements Exception {
 /// (`GET {baseUrl}/models`): OpenRouter, InferHub, Z.AI, OpenAI, DeepSeek,
 /// Groq, ... OpenCode Serve (v1.55.0) is the exception — its catalog comes
 /// from its own session API (`GET {base}/api/model`), never OpenAI /models,
-/// and is routed by the [LlmEngine.opencodeServe] engine flag.
+/// and is routed by the [LlmEngine.opencodeServe] engine flag. OpenCode
+/// Native (v1.68.0) routes the same way — its server IS an opencode serve.
 ///
 /// Parsing is deliberately defensive: providers ship different enrichment
 /// fields on top of the plain OpenAI shape, and unknown shapes must degrade
@@ -70,7 +71,8 @@ class ModelCatalogClient {
     /// come from its own API (`GET /api/model`), not OpenAI /models.
     LlmEngine engine = LlmEngine.auto,
   }) async {
-    if (engine == LlmEngine.opencodeServe) {
+    if (engine == LlmEngine.opencodeServe ||
+        engine == LlmEngine.opencodeNative) {
       return _fetchOpenCodeModels(baseUrl, apiKey);
     }
     final Uri url = Uri.parse(

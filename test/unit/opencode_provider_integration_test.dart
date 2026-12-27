@@ -168,16 +168,25 @@ Map<String, dynamic> _assistantMessage(String id, String text) =>
 
 void main() {
   group('providerPresets order (user-facing picker)', () {
-    test('OpenCode Serve is the first entry, OpenRouter follows', () {
-      expect(providerPresets.keys.first, 'OpenCode Serve');
+    test('OpenCode Native leads, OpenCode Serve follows, then OpenRouter', () {
+      // v1.68.0 — the EMBEDDED runtime tops the picker; the paired-server
+      // preset sits right under it so the two OpenCode flavors stay
+      // visually together.
+      expect(providerPresets.keys.first, 'OpenCode Native');
+      expect(providerPresets['OpenCode Native'], 'http://127.0.0.1:4097');
+      expect(providerPresets.keys.elementAt(1), 'OpenCode Serve');
       expect(providerPresets['OpenCode Serve'], 'http://127.0.0.1:4096');
-      expect(providerPresets.keys.elementAt(1), 'OpenRouter');
+      expect(providerPresets.keys.elementAt(2), 'OpenRouter');
     });
   });
 
   group('llmEngineFromName', () {
     test('maps the persisted opencodeServe wire name', () {
       expect(llmEngineFromName('opencodeServe'), LlmEngine.opencodeServe);
+    });
+
+    test('maps the persisted opencodeNative wire name (v1.68.0)', () {
+      expect(llmEngineFromName('opencodeNative'), LlmEngine.opencodeNative);
     });
 
     test('unknown and null names degrade to auto, never crash', () {
@@ -192,11 +201,25 @@ void main() {
       expect(providerDefaultModels['OpenCode Serve'], isNull);
     });
 
-    test('AppSettings() seeds the preset with the pinned engine', () {
+    test('OpenCode Native pins its own engine and live models (v1.68.0)', () {
+      expect(
+        providerDefaultEngines['OpenCode Native'],
+        LlmEngine.opencodeNative,
+      );
+      expect(providerDefaultModels['OpenCode Native'], isNull);
+    });
+
+    test('AppSettings() seeds both OpenCode presets with pinned engines', () {
       final AppSettings settings = AppSettings();
-      expect(settings.presets.first.name, 'OpenCode Serve');
-      expect(settings.presets.first.engine, LlmEngine.opencodeServe);
-      expect(settings.presets.first.baseUrl, 'http://127.0.0.1:4096');
+      expect(settings.presets.first.name, 'OpenCode Native');
+      expect(settings.presets.first.engine, LlmEngine.opencodeNative);
+      expect(settings.presets.first.baseUrl, 'http://127.0.0.1:4097');
+      final int serveIndex = settings.presets.indexWhere(
+        (ProviderPreset p) => p.name == 'OpenCode Serve',
+      );
+      expect(serveIndex, 1);
+      expect(settings.presets[serveIndex].engine, LlmEngine.opencodeServe);
+      expect(settings.presets[serveIndex].baseUrl, 'http://127.0.0.1:4096');
     });
   });
 

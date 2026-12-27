@@ -732,6 +732,17 @@ enum LlmEngine {
   /// /message; Basic auth user 'opencode'). Driven by the OpenCodeServeClient
   /// transport.
   opencodeServe,
+
+  /// v1.68.0 — OpenCode NATIVE: same session protocol as [opencodeServe]
+  /// (same OpenCodeServeClient transport), but the `opencode serve` process
+  /// is NOT a remote/paired server — the app itself boots it INSIDE an
+  /// embedded Ubuntu 26.04 arm64 proot root (OpenCodeNativeRuntime):
+  /// proot + loader ship in the APK's nativeLibraryDir (libproot.so,
+  /// libproot-loader.so), the Ubuntu Base rootfs is downloaded and
+  /// provisioned once (python3 + nodejs + opencode CLI), and serve listens
+  /// on 127.0.0.1:4097. The runtime auto-starts on demand before the first
+  /// request, so using the provider never requires Termux or a PC.
+  opencodeNative,
 }
 
 /// Parses a persisted [LlmEngine] name; unknown/legacy values degrade to
@@ -746,6 +757,8 @@ LlmEngine llmEngineFromName(String? name) {
       return LlmEngine.openaiResponses;
     case 'opencodeServe':
       return LlmEngine.opencodeServe;
+    case 'opencodeNative':
+      return LlmEngine.opencodeNative;
     default:
       return LlmEngine.auto;
   }
@@ -1572,11 +1585,21 @@ class AppSettings {
 /// "API key" field holds the password the server was started with
 /// (OPENCODE_PASSWORD on the server, Basic auth user 'opencode'), and the
 /// model list is fetched LIVE from GET /api/model — never pre-filled.
-/// It must stay the FIRST entry so it tops the provider picker.
+/// It sits directly under OpenCode Native (v1.68.0) at the picker's top.
 /// Since v1.57.0 the preset also powers the execution engine (the
 /// OpenCode Tasks screen and chat execution mode run on this same
 /// server), and the password field doubles as the VM access credential.
+///
+/// v1.68.0 — OpenCode NATIVE tops the list: a fully EMBEDDED opencode
+/// environment (Ubuntu 26.04 arm64 inside proot, provisioned with
+/// python3 + nodejs + the opencode CLI) that the app boots itself on
+/// 127.0.0.1:4097. No Termux, no PC, no paired server: installing is one
+/// tap in Settings and the runtime auto-starts before the first chat
+/// request. The "API key" field is managed by the runtime (a generated
+/// OPENCODE_PASSWORD) and the model list is fetched live from the
+/// server, so nothing is pre-filled here either.
 const Map<String, String> providerPresets = <String, String>{
+  'OpenCode Native': 'http://127.0.0.1:4097',
   'OpenCode Serve': 'http://127.0.0.1:4096',
   'OpenRouter': 'https://openrouter.ai/api/v1',
   'InferHub': 'https://api.inferhub.dev/v1',
@@ -1602,10 +1625,11 @@ const Map<String, String> providerPresets = <String, String>{
 /// Manage Server tab, not pre-fillable with a static default. The preset
 /// therefore ships with an empty model instead.
 const Map<String, String?> providerDefaultModels = <String, String?>{
-  // OpenCode Serve (v1.55.0): catalog comes from its own GET /api/model
-  // (session API) and is fetched live, like InferHub — nothing is
-  // pre-filled.
+  // OpenCode Serve (v1.55.0) & OpenCode Native (v1.68.0): catalogs come
+  // from their own GET /api/model (session API) and are fetched live,
+  // like InferHub — nothing is pre-filled.
   'OpenCode Serve': null,
+  'OpenCode Native': null,
   'OpenRouter': 'z-ai/glm-4.6',
   'InferHub': null,
   'Z.AI': 'glm-4.6',
@@ -1629,8 +1653,13 @@ const Map<String, String?> providerDefaultModels = <String, String?>{
 /// moment the preset exists. Consulted when seeding default presets and
 /// when the picker picks a known provider name, so a freshly chosen
 /// OpenCode Serve preset speaks the right engine on the very first call.
+///
+/// v1.68.0 — OpenCode Native pins [LlmEngine.opencodeNative]: identical
+/// wire protocol, but di.dart additionally boots the embedded proot
+/// runtime before the first request lands.
 const Map<String, LlmEngine> providerDefaultEngines = <String, LlmEngine>{
   'OpenCode Serve': LlmEngine.opencodeServe,
+  'OpenCode Native': LlmEngine.opencodeNative,
 };
 
 /// Model suggestions (OpenRouter-style slugs) used as offline fallback when

@@ -4,6 +4,60 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.68.0 — OpenCode Native: the embedded Ubuntu machine inside the app
+
+The new "OpenCode Native" provider makes the AI run inside a REAL Linux
+that physically lives in the app — no Termux, no PC, no paired server, no
+root:
+
+* **An entire Ubuntu 26.04 LTS (arm64) userland embedded in the app.**
+  proot (ptrace-based, the technique Termux proved on stock Android)
+  plus its loaders ship inside the APK as `libproot.so` /
+  `libproot-loader.so` / `libproot-loader-m32.so` — `release.yml`
+  downloads the pinned, SHA-256-verified Android-NDK build into
+  `jniLibs/arm64-v8a` at build time, riding the same
+  `useLegacyPackaging` + `keepDebugSymbols` guards `libllamaserver.so`
+  established (Android 10+ forbids exec() of app-data files, so the
+  binaries MUST live in the APK's lib dir).
+* **One-tap install from Settings.** The official Ubuntu Base 26.04.1
+  arm64 rootfs (33 MB, pinned by its published SHA-256) is downloaded
+  from cdimage.ubuntu.com and extracted under the app's documents
+  folder; the runtime then generates the serve password and writes it
+  into the "OpenCode Native" provider preset automatically.
+* **First boot provisions python3 + nodejs + npm + the opencode CLI**
+  inside the rootfs (official `https://opencode.ai/install` script,
+  npm fallback), then execs `opencode serve` on 127.0.0.1:4097 — a
+  port distinct from the paired-server 4096 so both flavors can run
+  side by side. Later boots skip provisioning and are instant. The
+  provisioning log streams into the Settings card so a slow first start
+  is never a black box.
+* **Everything the OpenCode Serve stack already does now works against
+  the embedded machine**: the same session-protocol transport (chat,
+  execution mode, control modes, persistent per-chat sessions), the
+  same live model picker (`GET /api/model`), the same VM tools
+  (shell, file read/write, diffs), the same OpenCode Tasks screen —
+  the tasks screen now resolves the ACTIVE OpenCode endpoint (native
+  when the active provider is native) and auto-boots the machine before
+  the first run.
+* **Auto-start.** Picking "OpenCode Native" in the provider picker
+  tops the list with the embedded machine; the first chat message to
+  an installed-but-stopped runtime boots proot + serve before the
+  request lands, so using the provider never requires a manual Start.
+* New `zagents/native` MethodChannel feeds the runtime the two facts
+  Dart cannot derive: `nativeLibraryDir` (where the APK extracted
+  proot) and the active network's DNS servers (written into the
+  guest's `/etc/resolv.conf`; public fallbacks keep apt working).
+* Settings gets an "OpenCode Native" section (at the list's end, so no
+  existing tile shifts): phase-driven status, download progress, the
+  boot-log expansion while the first start provisions, Install /
+  Start / Stop and Uninstall behind a confirmation — localized in
+  English, Bahasa Indonesia and Spanish.
+* 17 new tests pin the contract: the pinned rootfs URL + SHA-256, the
+  install state machine, the proot argv/env/boot-script launch, the
+  never-ready failure mode, the busy guard, `ensureReady` auto-start
+  semantics, preset seeding order, engine parsing and the catalog
+  routing; the settings widget suite covers the new section.
+
 ## v1.67.1 — the release-gate fixes for v1.67.0
 
 The v1.67.0 tag landed on the first push of the branch, before three

@@ -50,6 +50,8 @@ import 'services/module_remote.dart';
 import 'services/module_runtime.dart';
 import 'services/npm_service.dart';
 import 'services/opencode_client.dart';
+import 'services/opencode_native_client.dart';
+import 'services/opencode_native_runtime.dart';
 import 'services/prompt_repository.dart';
 import 'services/session_export.dart';
 import 'services/script_fetch_proxy.dart';
@@ -105,6 +107,64 @@ final avatarRepositoryProvider = Provider<AvatarRepository>((ref) {
 
 final settingsProvider = NotifierProvider<SettingsController, AppSettings>(
   SettingsController.new,
+);
+
+/// v1.68.0 — the ONE embedded OpenCode Native runtime instance (the
+/// Ubuntu 26.04 arm64 proot + opencode serve machine). Lives for the
+/// whole app; every action inside it is serialized, so sharing it
+/// between the chat transport, the Settings screen and the tasks
+/// screen is safe by construction.
+final opencodeNativeRuntimeProvider = Provider<OpenCodeNativeRuntime>((ref) {
+  final OpenCodeNativeRuntime runtime = OpenCodeNativeRuntime();
+  // When the runtime generates the serve password (fresh install, or
+  // first start after the password file was lost), it must land in the
+  // 'OpenCode Native' provider preset — the preset's apiKey IS the
+  // OPENCODE_PASSWORD everywhere else in the app (model picker, VM
+  // tools, tasks screen). No-op when the preset already carries it.
+  runtime.onPasswordCreated = () {
+    final String? password = runtime.password;
+    if (password == null || password.isEmpty) return;
+    final AppSettings settings = ref.read(settingsProvider);
+    final int index = settings.presets.indexWhere(
+      (ProviderPreset p) => p.name == 'OpenCode Native',
+    );
+    if (index < 0) return;
+    final ProviderPreset preset = settings.presets[index];
+    if (preset.apiKey == password &&
+        preset.engine == LlmEngine.opencodeNative) {
+      return;
+    }
+    final List<ProviderPreset> presets = List<ProviderPreset>.from(
+      settings.presets,
+    );
+    presets[index] = preset.copyWith(
+      apiKey: password,
+      engine: LlmEngine.opencodeNative,
+    );
+    // When the ACTIVE provider is OpenCode Native and its top-level
+    // key was never synced, mirror it there too so the very first chat
+    // request doesn't need the wrapper's empty-key fallback.
+    final bool activeNative =
+        settings.providerName == 'OpenCode Native' &&
+        settings.engine == LlmEngine.opencodeNative;
+    ref
+        .read(settingsProvider.notifier)
+        .update(
+          settings.copyWith(
+            presets: presets,
+            apiKey: activeNative ? password : settings.apiKey,
+            engine: activeNative ? LlmEngine.opencodeNative : settings.engine,
+          ),
+        );
+  };
+  ref.onDispose(runtime.dispose);
+  return runtime;
+});
+
+/// Live runtime state for the Settings section — one event per phase,
+/// progress or log-line change.
+final opencodeNativeStateProvider = StreamProvider<OpenCodeNativeState>(
+  (ref) => ref.watch(opencodeNativeRuntimeProvider).states,
 );
 
 /// v1.49.9 — live cron state (jobs + history + master switch).
@@ -221,23 +281,33 @@ final documentsDirProvider = Provider<DocumentsDirResolver>(
 /// built without a key (side calls) get a throwaway session instead.
 final llmClientProvider = Provider<LlmClient>((ref) {
   final AppSettings settings = ref.watch(settingsProvider);
-  return settings.engine == LlmEngine.opencodeServe
-      ? OpenCodeServeClient(
-          // v1.65.0 — the control-mode choice, re-read at every session
-          // create (a Settings flip applies to the NEXT turn; the
-          // remembered binding of a flipped conversation is dropped and
-          // re-created under the new ruleset). The reader reads the
-          // CURRENT settings instead of the watched snapshot so a
-          // mid-flight change is honored even if some other provider
-          // rebuild races; an unknown stored value parses back to the
-          // fullControl default.
-          modeReader: () =>
-              tryParseOpenCodeControlMode(
-                ref.read(settingsProvider).opencodeControlMode,
-              ) ??
-              OpenCodeControlMode.fullControl,
-        )
-      : AgentRouterLlmClient();
+  // v1.65.0 — the control-mode choice, re-read at every session
+  // create (a Settings flip applies to the NEXT turn; the
+  // remembered binding of a flipped conversation is dropped and
+  // re-created under the new ruleset). The reader reads the
+  // CURRENT settings instead of the watched snapshot so a
+  // mid-flight change is honored even if some other provider
+  // rebuild races; an unknown stored value parses back to the
+  // fullControl default.
+  OpenCodeControlMode controlModeReader() =>
+      tryParseOpenCodeControlMode(
+        ref.read(settingsProvider).opencodeControlMode,
+      ) ??
+      OpenCodeControlMode.fullControl;
+  if (settings.engine == LlmEngine.opencodeServe) {
+    return OpenCodeServeClient(modeReader: controlModeReader);
+  }
+  // v1.68.0 — OpenCode Native: same session protocol, but the server is
+  // the EMBEDDED proot runtime — the wrapper auto-boots it before the
+  // first request and falls back to the runtime-generated password when
+  // the preset's key is empty.
+  if (settings.engine == LlmEngine.opencodeNative) {
+    return OpenCodeNativeClient(
+      runtime: ref.watch(opencodeNativeRuntimeProvider),
+      modeReader: controlModeReader,
+    );
+  }
+  return AgentRouterLlmClient();
 });
 
 final modelCatalogProvider = Provider<ModelCatalogClient>(

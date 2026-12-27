@@ -83,10 +83,18 @@ android {
     //    would never be extracted to nativeLibraryDir at all, so
     //    ProcessBuilder could not spawn it. Legacy packaging = extract at
     //    install, real executable file on disk.
+    //
+    // v1.68.0 — the same two guards cover the proot trio
+    // (libproot.so, libproot-loader.so, libproot-loader-m32.so): proot
+    // is a PIE executable that boots the embedded Ubuntu rootfs of the
+    // OpenCode Native provider, and its loaders must stay byte-exact
+    // for ptrace to work.
     packaging {
         jniLibs {
             keepDebugSymbols.add("**/libllamaserver.so")
             keepDebugSymbols.add("libllamaserver.so")
+            keepDebugSymbols.add("**/libproot*.so")
+            keepDebugSymbols.add("libproot*.so")
             useLegacyPackaging = true
         }
     }

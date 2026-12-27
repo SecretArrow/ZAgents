@@ -399,11 +399,13 @@ class AgentRouterLlmClient extends LlmClient {
           cacheKey: cacheKey,
         );
       case LlmEngine.opencodeServe:
-        // Unreachable with the v1.55.0 di wiring (OpenCode Serve presets
-        // route to OpenCodeServeClient) — the switch must stay exhaustive,
-        // so an OpenCode engine reaching this client defers to the base
-        // transport, which throws the actionable "requires its dedicated
-        // transport" error instead of guessing a wire protocol.
+      case LlmEngine.opencodeNative:
+        // Unreachable with the v1.55.0/v1.68.0 di wiring (OpenCode Serve
+        // and OpenCode Native presets route to their dedicated transports)
+        // — the switch must stay exhaustive, so an OpenCode engine reaching
+        // this client defers to the base transport, which throws the
+        // actionable "requires its dedicated transport" error instead
+        // of guessing a wire protocol.
         return super.complete(
           config: config,
           messages: messages,

@@ -10,6 +10,8 @@ import '../../services/background_service.dart';
 import '../../services/backup_service.dart';
 import '../../services/opencode_client.dart'
     show OpenCodeControlMode, tryParseOpenCodeControlMode;
+import '../../services/opencode_native_runtime.dart'
+    show OpenCodeNativePhase, OpenCodeNativeRuntime, OpenCodeNativeState;
 import '../../services/update_checker.dart' show UpdateCheckResult;
 import '../../l10n/app_strings.dart';
 import '../../models/models.dart';
@@ -442,10 +444,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
             // -- OpenCode Serve execution mode (v1.57.0) --------------------
             // Chat tasks delegated to the connected `opencode serve` VM for
-            // autonomous multi-step execution. Shown ONLY while the OpenCode
-            // Serve engine is the active provider — other engines never run
-            // the execution path, so the tile would be a dead switch.
-            if (settings.engine == LlmEngine.opencodeServe) ...<Widget>[
+            // autonomous multi-step execution. Shown ONLY while an OpenCode
+            // engine is the active provider (Serve = paired server, Native =
+            // the embedded machine) — other engines never run the
+            // execution path, so the tile would be a dead switch.
+            if (settings.engine == LlmEngine.opencodeServe ||
+                settings.engine == LlmEngine.opencodeNative) ...<Widget>[
               // -- OpenCode control mode (v1.65.0) ---------------------------
               // How much of the connected VM the OpenCode agent may
               // control. Full Control (default): the session ruleset
@@ -1330,6 +1334,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             const SizedBox(height: 16),
+
+            // -- OpenCode Native (v1.68.0) -----------------------------------
+            // The EMBEDDED machine: Ubuntu 26.04 (arm64) inside proot,
+            // provisioned with python3 + nodejs + the opencode CLI and
+            // running `opencode serve` on 127.0.0.1:4097. Install once
+            // (~700 MB), Start/Stop at will; chat requests auto-boot it.
+            // Sits at the list's END (under Avatar) so every tile the
+            // widget/e2e suites tap keeps its exact screen slot — the
+            // same no-fold-regression rule the Avatar card above follows.
+            _sectionTitle(strings.opencodeNativeSectionTitle),
+            _card(child: _openCodeNativeCard(strings, palette)),
+            const SizedBox(height: 16),
             const SizedBox(height: 24),
           ],
         ),
@@ -1349,6 +1365,227 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return '${strings.updateBannerTitle} — ${result.latestTag}';
     }
     return '${strings.updateUpToDate} ($kAppVersion)';
+  }
+
+  /// v1.68.0 — the embedded OpenCode Native machine card: phase-driven
+  /// status line, Install / Start / Stop actions, download progress, the
+  /// boot log while the first start provisions (apt + opencode install)
+  /// and Uninstall behind a confirmation. A nested [Consumer] keeps the
+  /// per-log-line rebuilds INSIDE this card — the rest of the Settings
+  /// list does not repaint while the machine boots.
+  Widget _openCodeNativeCard(AppStrings strings, ZPalette palette) {
+    return Consumer(
+      builder: (BuildContext context, WidgetRef ref, _) {
+        final AppStrings s = stringsOf(context);
+        final OpenCodeNativeRuntime runtime = ref.watch(
+          opencodeNativeRuntimeProvider,
+        );
+        final OpenCodeNativeState native =
+            ref.watch(opencodeNativeStateProvider).value ?? runtime.state;
+
+        final String statusText = switch (native.phase) {
+          OpenCodeNativePhase.notInstalled =>
+            s.opencodeNativeStatusNotInstalled,
+          OpenCodeNativePhase.installing => s.opencodeNativeStatusInstalling,
+          OpenCodeNativePhase.stopped => s.opencodeNativeStatusStopped,
+          OpenCodeNativePhase.starting => s.opencodeNativeStatusStarting,
+          OpenCodeNativePhase.running => s.opencodeNativeStatusRunning,
+          OpenCodeNativePhase.error => s.opencodeNativeStatusError,
+        };
+        final bool busy =
+            native.phase == OpenCodeNativePhase.installing ||
+            native.phase == OpenCodeNativePhase.starting;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              s.opencodeNativeSectionSubtitle,
+              style: TextStyle(fontSize: 12, color: palette.muted),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              key: const Key('opencode-native-status-tile'),
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                switch (native.phase) {
+                  OpenCodeNativePhase.running => Icons.terminal_rounded,
+                  OpenCodeNativePhase.error => Icons.error_outline_rounded,
+                  OpenCodeNativePhase.installing ||
+                  OpenCodeNativePhase.starting => Icons.hourglass_top_rounded,
+                  _ => Icons.dns_rounded,
+                },
+                size: 24,
+                color: native.phase == OpenCodeNativePhase.running
+                    ? kAccentColor
+                    : palette.muted,
+              ),
+              title: Text(statusText, style: const TextStyle(fontSize: 15)),
+              subtitle: native.message.isEmpty
+                  ? null
+                  : Text(
+                      native.message,
+                      style: TextStyle(fontSize: 12, color: palette.muted),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+              trailing: native.progress != null
+                  ? SizedBox(
+                      width: 48,
+                      child: Text(
+                        '${(native.progress! * 100).round()}%',
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: palette.muted,
+                        ),
+                      ),
+                    )
+                  : busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : null,
+            ),
+            if (native.phase == OpenCodeNativePhase.installing &&
+                native.progress != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: LinearProgressIndicator(value: native.progress),
+              ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                if (native.phase == OpenCodeNativePhase.notInstalled)
+                  FilledButton.icon(
+                    key: const Key('opencode-native-install-btn'),
+                    onPressed: busy
+                        ? null
+                        : () => _runNativeAction(runtime.install),
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: Text(s.opencodeNativeInstallAction),
+                  ),
+                if (native.phase == OpenCodeNativePhase.stopped ||
+                    native.phase == OpenCodeNativePhase.error)
+                  FilledButton.tonalIcon(
+                    key: const Key('opencode-native-start-btn'),
+                    onPressed: busy
+                        ? null
+                        : () => _runNativeAction(runtime.start),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: Text(s.opencodeNativeStartAction),
+                  ),
+                if (native.phase == OpenCodeNativePhase.running)
+                  FilledButton.tonalIcon(
+                    key: const Key('opencode-native-stop-btn'),
+                    onPressed: () => _runNativeAction(runtime.stop),
+                    icon: const Icon(Icons.stop_rounded, size: 18),
+                    label: Text(s.opencodeNativeStopAction),
+                  ),
+                if (native.phase != OpenCodeNativePhase.notInstalled)
+                  TextButton(
+                    key: const Key('opencode-native-uninstall-btn'),
+                    onPressed: busy ? null : () => _confirmNativeUninstall(s),
+                    child: Text(s.opencodeNativeUninstallAction),
+                  ),
+              ],
+            ),
+            if ((native.phase == OpenCodeNativePhase.starting ||
+                    native.phase == OpenCodeNativePhase.error) &&
+                native.logTail.trim().isNotEmpty)
+              Theme(
+                data: Theme.of(context)
+                    .copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  key: const Key('opencode-native-log'),
+                  tilePadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    s.opencodeNativeLogTile,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: palette.muted,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  children: <Widget>[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: palette.muted.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: SingleChildScrollView(
+                        child: Text(
+                          native.logTail,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Runs one runtime action, reporting a failure as a dialog (the
+  /// runtime degrades to error states for EXPECTED failures, so an
+  /// exception here is a genuine surprise worth showing verbatim).
+  Future<void> _runNativeAction(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          title: Text(stringsOf(dialogContext).opencodeNativeStatusError),
+          content: Text('$e'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  /// Uninstall is destructive (~700 MB gone) — it gets a confirmation
+  /// dialog in the app's language, mirroring the backup-restore prompts.
+  Future<void> _confirmNativeUninstall(AppStrings strings) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: Text(strings.opencodeNativeUninstallTitle),
+        content: Text(strings.opencodeNativeUninstallBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(stringsOf(dialogContext).cancel),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(strings.opencodeNativeUninstallAction),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _runNativeAction(ref.read(opencodeNativeRuntimeProvider).uninstall);
   }
 
   Widget _sectionTitle(String text) => Padding(

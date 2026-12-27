@@ -194,6 +194,7 @@ abstract class AppStrings {
   String get engineOpenai;
   String get engineOpenaiResponses;
   String get engineOpenCodeServe;
+  String get engineOpenCodeNative;
   String get opencodePasswordHint;
   String get opencodeBaseUrlHint;
   String get engineHint;
@@ -930,6 +931,27 @@ abstract class AppStrings {
   String get opencodeTasksTileTitle;
   String get opencodeTasksTileSubtitle;
 
+  // -- OpenCode Native runtime (v1.68.0) -----------------------------------
+  /// Settings section for the EMBEDDED Ubuntu 26.04 proot machine that
+  /// runs `opencode serve` inside the app: section title + explainer,
+  /// per-phase status lines, the four actions, the uninstall
+  /// confirmation and the boot-log expansion title.
+  String get opencodeNativeSectionTitle;
+  String get opencodeNativeSectionSubtitle;
+  String get opencodeNativeStatusNotInstalled;
+  String get opencodeNativeStatusInstalling;
+  String get opencodeNativeStatusStopped;
+  String get opencodeNativeStatusStarting;
+  String get opencodeNativeStatusRunning;
+  String get opencodeNativeStatusError;
+  String get opencodeNativeInstallAction;
+  String get opencodeNativeStartAction;
+  String get opencodeNativeStopAction;
+  String get opencodeNativeUninstallAction;
+  String get opencodeNativeUninstallTitle;
+  String get opencodeNativeUninstallBody;
+  String get opencodeNativeLogTile;
+
   /// Connection card: the online line (server version placeholder), the
   /// offline line, the active-sessions count, the setup-required hint
   /// and the Refresh tooltip.
@@ -1414,6 +1436,8 @@ class AppStringsEn implements AppStrings {
 
   @override
   String get engineOpenCodeServe => 'OpenCode Serve';
+  @override
+  String get engineOpenCodeNative => 'OpenCode Native (embedded)';
 
   @override
   String get opencodePasswordHint =>
@@ -3047,6 +3071,43 @@ class AppStringsEn implements AppStrings {
   @override
   String get opencodeTasksTileSubtitle =>
       'Delegate objectives to the opencode serve VM';
+
+  // -- OpenCode Native runtime (v1.68.0) --------------------------------
+  @override
+  String get opencodeNativeSectionTitle => 'OpenCode Native';
+  @override
+  String get opencodeNativeSectionSubtitle =>
+      'An entire Ubuntu 26.04 machine (proot, no root needed) with the '
+      'opencode CLI, python3 and nodejs embedded in the app — the '
+      'provider is a real Linux box the AI drives itself';
+  @override
+  String get opencodeNativeStatusNotInstalled => 'Not installed';
+  @override
+  String get opencodeNativeStatusInstalling => 'Installing…';
+  @override
+  String get opencodeNativeStatusStopped => 'Installed · stopped';
+  @override
+  String get opencodeNativeStatusStarting => 'Booting the embedded machine…';
+  @override
+  String get opencodeNativeStatusRunning => 'Running on 127.0.0.1:4097';
+  @override
+  String get opencodeNativeStatusError => 'Error';
+  @override
+  String get opencodeNativeInstallAction => 'Install';
+  @override
+  String get opencodeNativeStartAction => 'Start';
+  @override
+  String get opencodeNativeStopAction => 'Stop';
+  @override
+  String get opencodeNativeUninstallAction => 'Uninstall';
+  @override
+  String get opencodeNativeUninstallTitle => 'Remove the embedded machine?';
+  @override
+  String get opencodeNativeUninstallBody =>
+      'This deletes the Ubuntu rootfs, the provisioned tools and the '
+      'serve password (about 700 MB). Your chats are untouched.';
+  @override
+  String get opencodeNativeLogTile => 'Boot log';
   @override
   String opencodeConnectionOk(String version) => 'Connected · $version';
   @override
@@ -3582,6 +3643,8 @@ class AppStringsId implements AppStrings {
 
   @override
   String get engineOpenCodeServe => 'OpenCode Serve';
+  @override
+  String get engineOpenCodeNative => 'OpenCode Native (tertanam)';
 
   @override
   String get opencodePasswordHint =>
@@ -5241,6 +5304,43 @@ class AppStringsId implements AppStrings {
   @override
   String get opencodeTasksTileSubtitle =>
       'Delegasikan tujuan ke VM opencode serve';
+
+  // -- OpenCode Native runtime (v1.68.0) --------------------------------
+  @override
+  String get opencodeNativeSectionTitle => 'OpenCode Native';
+  @override
+  String get opencodeNativeSectionSubtitle =>
+      'Mesin Ubuntu 26.04 utuh (proot, tanpa root) dengan opencode CLI, '
+      'python3, dan nodejs tertanam di dalam app — provider-nya adalah '
+      'Linux beneran yang dikendarai AI sendiri';
+  @override
+  String get opencodeNativeStatusNotInstalled => 'Belum terpasang';
+  @override
+  String get opencodeNativeStatusInstalling => 'Memasang…';
+  @override
+  String get opencodeNativeStatusStopped => 'Terpasang · berhenti';
+  @override
+  String get opencodeNativeStatusStarting => 'Menyalakan mesin tertanam…';
+  @override
+  String get opencodeNativeStatusRunning => 'Berjalan di 127.0.0.1:4097';
+  @override
+  String get opencodeNativeStatusError => 'Galat';
+  @override
+  String get opencodeNativeInstallAction => 'Pasang';
+  @override
+  String get opencodeNativeStartAction => 'Nyalakan';
+  @override
+  String get opencodeNativeStopAction => 'Hentikan';
+  @override
+  String get opencodeNativeUninstallAction => 'Copot';
+  @override
+  String get opencodeNativeUninstallTitle => 'Hapus mesin tertanam?';
+  @override
+  String get opencodeNativeUninstallBody =>
+      'Ini menghapus rootfs Ubuntu, tools yang terpasang, dan kata sandi '
+      'serve (sekitar 700 MB). Chat kamu tetap aman.';
+  @override
+  String get opencodeNativeLogTile => 'Log boot';
   @override
   String opencodeConnectionOk(String version) => 'Terhubung · $version';
   @override

@@ -570,6 +570,8 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
         return strings.engineOpenaiResponses;
       case LlmEngine.opencodeServe:
         return strings.engineOpenCodeServe;
+      case LlmEngine.opencodeNative:
+        return strings.engineOpenCodeNative;
     }
   }
 

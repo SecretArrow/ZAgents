@@ -111,19 +111,26 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
     });
   }
 
-  /// The FIRST OpenCode Serve preset in the settings — normally the
-  /// built-in 'OpenCode Serve' provider row; a user clone with the same
-  /// engine would serve just as well. Its baseUrl/apiKey/model are the
-  /// connection. Null when none exists; the screen then shows the
-  /// setup-required card but still lists tasks.
+  /// The OpenCode endpoint this screen drives (v1.68.0): the NATIVE
+  /// embedded runtime's preset when the ACTIVE provider is OpenCode
+  /// Native, else the first OpenCode Serve preset, else any native preset
+  /// (a native-only user still gets a working tasks screen). Its
+  /// baseUrl/apiKey/model are the connection. Null when none exists; the
+  /// screen then shows the setup-required card but still lists tasks.
   ProviderPreset? _servePreset() {
     final AppSettings settings = ref.read(settingsProvider);
+    final bool activeNative = settings.engine == LlmEngine.opencodeNative;
+    ProviderPreset? native;
+    ProviderPreset? serve;
     for (final ProviderPreset preset in settings.presets) {
-      if (preset.engine == LlmEngine.opencodeServe) {
-        return preset;
+      if (preset.engine == LlmEngine.opencodeNative) {
+        native ??= preset;
+      } else if (preset.engine == LlmEngine.opencodeServe) {
+        serve ??= preset;
       }
     }
-    return null;
+    if (activeNative && native != null) return native;
+    return serve ?? native;
   }
 
   /// Probes the connected server: version + active session count.
@@ -248,8 +255,9 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
       baseUrl: preset.baseUrl,
       apiKey: preset.apiKey,
       model: preset.model,
-      engine: LlmEngine.opencodeServe,
+      engine: preset.engine,
     );
+    final bool needsNativeBoot = preset.engine == LlmEngine.opencodeNative;
     _inFlight.add(task.id);
     _abortFlags[task.id] = false;
     final OpenCodeTaskRunner runner = OpenCodeTaskRunner(
@@ -269,6 +277,12 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
     unawaited(() async {
       OpenCodeTaskResult? result;
       try {
+        // v1.68.0 — a native task may be the FIRST thing that asks the
+        // embedded runtime to run; boot it (or fail with the installer
+        // hint) before the runner's first request lands.
+        if (needsNativeBoot) {
+          await ref.read(opencodeNativeRuntimeProvider).ensureReady();
+        }
         result = await runner.run(
           task: task,
           config: config,

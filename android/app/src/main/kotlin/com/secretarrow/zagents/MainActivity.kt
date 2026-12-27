@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Build
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -37,6 +38,9 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         configureDeviceChannel(flutterEngine)
+        // v1.68.0: OpenCode Native runtime facts (nativeLibraryDir + DNS)
+        // — see configureNativeRuntimeChannel below.
+        configureNativeRuntimeChannel(flutterEngine)
         // v1.51.0: Local AI runtime (llama-server) channel — see
         // LlmServerChannel.kt (registered here so MainActivity stays thin).
         LlmServerChannel(this).register(flutterEngine)
@@ -225,6 +229,52 @@ class MainActivity : FlutterFragmentActivity() {
                         ),
                     )
                     "getAirplaneMode" -> result.success(isAirplaneModeOn())
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /**
+     * v1.68.0 — OpenCode Native facts channel (`zagents/native`). Feeds
+     * the embedded proot runtime with the two pieces of host knowledge
+     * it cannot derive from pure Dart:
+     *
+     *  * `nativeLibraryDir` — where PackageManager extracted the APK's
+     *    jniLibs (libproot.so + the loaders). That directory is the ONLY
+     *    place the app may exec files from (Android 10+ W^X rule).
+     *  * `dnsServers` — the DNS servers of the ACTIVE network, read via
+     *    LinkProperties; the proot root is a plain folder, so the guest
+     *    /etc/resolv.conf must be written with real resolvers for apt to
+     *    work.
+     *
+     * Read-only, no arguments, no permissions: it answers a map or an
+     * empty map — never throws.
+     */
+    private fun configureNativeRuntimeChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "zagents/native")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getRuntimeInfo" -> {
+                        val dir = try {
+                            applicationInfo?.nativeLibraryDir
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val dns = try {
+                            val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+                            cm.getLinkProperties(cm.activeNetwork)?.dnsServers
+                                ?.mapNotNull { it?.hostAddress }
+                                ?: emptyList<String>()
+                        } catch (_: Exception) {
+                            emptyList<String>()
+                        }
+                        result.success(
+                            mapOf(
+                                "nativeLibraryDir" to (dir ?: ""),
+                                "dnsServers" to dns,
+                            ),
+                        )
+                    }
                     else -> result.notImplemented()
                 }
             }

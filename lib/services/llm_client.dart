@@ -278,6 +278,15 @@ class LlmClient {
           'OpenCode Serve requires its dedicated transport '
           '(OpenCodeServeClient) — check the di wiring.',
         );
+      case LlmEngine.opencodeNative:
+        // v1.68.0 — same story as opencodeServe, but the server lives in
+        // the EMBEDDED proot runtime: di.dart routes this engine to the
+        // auto-start wrapper around OpenCodeServeClient. Reaching this
+        // branch means the di wiring lost the native route.
+        throw LlmException(
+          'OpenCode Native requires its dedicated transport '
+          '(OpenCodeNativeClient) — check the di wiring.',
+        );
       case LlmEngine.auto:
       case LlmEngine.openai:
         return _completeViaChatCompletions(

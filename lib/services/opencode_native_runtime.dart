@@ -1,0 +1,941 @@
+/// OpenCode Native — the EMBEDDED opencode environment (v1.68.0).
+///
+/// One class owns the whole life of a self-contained "AI provider with a
+/// real Linux machine behind it": an Ubuntu 26.04 (arm64) userland kept
+/// inside the app's own storage and executed through proot — the same
+/// ptrace-based, NO-ROOT technique Termux/proot-distro proved on stock
+/// Android. Inside that root the runtime provisions python3, nodejs and
+/// the opencode CLI, then boots `opencode serve` on 127.0.0.1:4097 so the
+/// EXISTING OpenCodeServeClient transport (chat, tasks, VM tools, live
+/// browser shell) speaks to a server that physically lives inside the app.
+///
+/// ## Anatomy
+///
+/// * **proot + loaders ship inside the APK** as `libproot.so`,
+///   `libproot-loader.so`, `libproot-loader-m32.so` (release.yml drops
+///   them into `jniLibs/arm64-v8a/`, and the `useLegacyPackaging` guard
+///   extracts them to `nativeLibraryDir` with the execute bit — the
+///   Android 10+ W^X rule forbids exec() of app-data files, so the
+///   binaries MUST ride in the APK's lib dir, exactly like
+///   `libllamaserver.so`).
+/// * **The Ubuntu rootfs is downloaded ONCE** from the official
+///   cdimage.ubuntu.com Ubuntu Base release, pinned by SHA-256, and
+///   extracted under `<documents>/opencode-native/rootfs`. Keeping the
+///   33 MB tarball out of the APK leaves the sideload size unchanged.
+/// * **First boot provisions** python3 + nodejs + npm + the opencode CLI
+///   (official `https://opencode.ai/install` script, npm fallback), then
+///   `exec`s `opencode serve`. The provisioning shell echoes tagged log
+///   lines this class streams to the UI.
+/// * **Every later boot is instant**: the idempotent marker file
+///   (`/root/.zagents/provisioned`) skips provisioning and goes straight
+///   to serve.
+///
+/// ## Testability
+///
+/// Every platform touch is an injectable seam: [downloadTarball],
+/// [launchProcess], [probeServer], [readNativeInfo], [passwordGenerator]
+/// and the install root [installDirFactory]. Unit tests (see
+/// `test/unit/opencode_native_runtime_test.dart`) drive install → start →
+/// stop → uninstall entirely with fakes — no network, no process, no
+/// channel.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show Directory, File, HttpStatus, IOSink, Platform, Process;
+import 'dart:math';
+
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+/// Failure of an OpenCode Native action — always user-descriptive, never
+/// a raw transport error.
+class OpenCodeNativeException implements Exception {
+  const OpenCodeNativeException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'OpenCodeNativeException: $message';
+}
+
+/// Lifecycle phases of the embedded runtime. Ordered from "nothing on
+/// disk" to "server answering".
+enum OpenCodeNativePhase {
+  /// No rootfs on disk yet. The only meaningful action is [OpenCodeNativeRuntime.install].
+  notInstalled,
+
+  /// install() in progress (download / verify / extract).
+  installing,
+
+  /// Rootfs present, server not running.
+  stopped,
+
+  /// start() in progress (proot boot, provisioning or serve wait).
+  starting,
+
+  /// `opencode serve` is answering on the loopback port.
+  running,
+
+  /// The last install/start attempt failed; [OpenCodeNativeState.message]
+  /// carries the cause.
+  error,
+}
+
+/// One snapshot of the runtime, broadcast on every transition.
+class OpenCodeNativeState {
+  const OpenCodeNativeState({
+    this.phase = OpenCodeNativePhase.notInstalled,
+    this.progress,
+    this.message = '',
+    this.logTail = '',
+  });
+
+  final OpenCodeNativePhase phase;
+
+  /// 0.0–1.0 while phase is `installing` (download/extract), null
+  /// otherwise.
+  final double? progress;
+
+  /// Human-readable status DETAIL for the Settings tile (the UI
+  /// localizes the phase itself; this carries "42%" or the failing
+  /// command's tail).
+  final String message;
+
+  /// Last ~40 lines of the boot script output — the only real evidence
+  /// of what apt/opencode are doing during a slow first start.
+  final String logTail;
+
+  bool get isRunning => phase == OpenCodeNativePhase.running;
+}
+
+/// Native-side facts the runtime needs: where the APK extracted the
+/// proot binaries, and which DNS servers Android is currently using
+/// (written into the guest's /etc/resolv.conf — proot shares the host
+/// network but NOT the host resolver config).
+class OpenCodeNativeInfo {
+  const OpenCodeNativeInfo({
+    this.nativeLibraryDir,
+    this.dnsServers = const <String>[],
+  });
+
+  final String? nativeLibraryDir;
+  final List<String> dnsServers;
+}
+
+/// Handle to a launched long-lived process. Production wraps
+/// `dart:io` Process; tests fake exit + kill.
+class NativeProcessHandle {
+  NativeProcessHandle({
+    required this.exitCode,
+    required this.kill,
+    this.out = const Stream<List<int>>.empty(),
+  });
+
+  final Future<int> exitCode;
+  final Future<bool> Function() kill;
+
+  /// Merged stdout+stderr tap.
+  final Stream<List<int>> out;
+}
+
+/// Native-info seam — production reads the `zagents/native`
+/// MethodChannel (MainActivity.kt); tests inject a constant.
+typedef OpenCodeNativeInfoReader = Future<OpenCodeNativeInfo> Function();
+
+/// Process-spawn seam.
+typedef NativeProcessLauncher = Future<NativeProcessHandle> Function(
+  String executable,
+  List<String> arguments,
+  Map<String, String> environment,
+);
+
+/// Readiness probe seam: returns true once the server answers.
+typedef OpenCodeServerProber = Future<bool> Function(
+  Uri baseUrl,
+  String password,
+);
+
+/// Tarball fetcher seam — streams bytes into [sink], verifies the SHA-256
+/// (throwing on mismatch) and reports progress (null = size unknown).
+typedef RootfsTarballDownloader = Future<void> Function(
+  Uri url,
+  String expectedSha256,
+  IOSink sink,
+  void Function(double?) onProgress,
+);
+
+/// Install-dir seam — production: `<documents>/opencode-native`.
+typedef InstallDirFactory = Future<Directory> Function();
+
+/// The runtime itself. ONE instance lives for the whole app life (see
+/// di.dart); every public action is serialized through [_busy] so a
+/// Settings double-tap can never run two installs at once.
+class OpenCodeNativeRuntime {
+  OpenCodeNativeRuntime({
+    OpenCodeNativeInfoReader? readNativeInfo,
+    NativeProcessLauncher? launchProcess,
+    OpenCodeServerProber? probeServer,
+    RootfsTarballDownloader? downloadTarball,
+    InstallDirFactory? installDirFactory,
+    String Function()? passwordGenerator,
+    http.Client? httpClient,
+    Duration? probeTimeout,
+    Duration? probeInterval,
+  }) {
+    _readNativeInfo = readNativeInfo ?? _channelNativeInfoReader;
+    _launchProcess = launchProcess ?? _dartIoProcessLauncher;
+    _probeServer = probeServer ?? _httpProbeServer;
+    // The default downloader is an INSTANCE method (it reads the injected
+    // http client), so this one seam is bound in the body, not the
+    // initializer list.
+    _downloadTarball = downloadTarball ?? _streamingTarballDownloader;
+    _installDirFactory = installDirFactory ?? _documentsInstallDir;
+    _passwordGenerator = passwordGenerator ?? _randomPassword;
+    _injectedHttpClient = httpClient;
+    _probeTimeout = probeTimeout ?? _defaultProbeTimeout;
+    _probeInterval = probeInterval ?? _defaultProbeInterval;
+  }
+
+  // ------------------------------------------------------------------
+  // Pinned, verified sources of the embedded environment.
+  // ------------------------------------------------------------------
+
+  /// Official Ubuntu Base 26.04.1 LTS (Resolute Raccoon) arm64 rootfs —
+  /// https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/
+  static const String kRootfsUrl =
+      'https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/'
+      'ubuntu-base-26.04.1-base-arm64.tar.gz';
+
+  /// SHA-256 of that tarball, from the release's own SHA256SUMS file.
+  static const String kRootfsSha256 =
+      '5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd';
+
+  /// The loopback port `opencode serve` binds INSIDE the proot root.
+  /// Deliberately different from the paired-server default 4096 so an
+  /// external OpenCode Serve and the embedded one can coexist.
+  static const int kServePort = 4097;
+
+  /// APK-carried binaries (extracted to nativeLibraryDir by the legacy
+  /// packaging guard): the proot executable and its two loaders.
+  static const String kProotBinary = 'libproot.so';
+  static const String kProotLoader = 'libproot-loader.so';
+  static const String kProotLoader32 = 'libproot-loader-m32.so';
+
+  /// First boot legitimately takes minutes (apt + opencode download);
+  /// later boots answer within seconds. Both timings are injectable so
+  /// unit tests drive the wait loop in milliseconds.
+  static const Duration _defaultProbeTimeout = Duration(minutes: 8);
+  static const Duration _defaultProbeInterval = Duration(seconds: 2);
+  static const int _logTailLines = 40;
+  static const int _chmodChunk = 250;
+
+  late final OpenCodeNativeInfoReader _readNativeInfo;
+  late final NativeProcessLauncher _launchProcess;
+  late final OpenCodeServerProber _probeServer;
+  late final RootfsTarballDownloader _downloadTarball;
+  late final InstallDirFactory _installDirFactory;
+  late final String Function() _passwordGenerator;
+  late final http.Client? _injectedHttpClient;
+  late final Duration _probeTimeout;
+  late final Duration _probeInterval;
+
+  final StreamController<OpenCodeNativeState> _stateController =
+      StreamController<OpenCodeNativeState>.broadcast();
+
+  OpenCodeNativeState _state = const OpenCodeNativeState();
+  NativeProcessHandle? _process;
+  bool _busy = false;
+  String? _password;
+  bool _exitedEarly = false;
+
+  /// Live state stream for the Settings UI and the auto-start wrapper.
+  Stream<OpenCodeNativeState> get states => _stateController.stream;
+  OpenCodeNativeState get state => _state;
+  String? get password => _password;
+
+  /// Fired after a fresh serve password is generated — di.dart wires it
+  /// into the OpenCode Native provider preset's apiKey so the entire
+  /// existing OpenCodeServeClient stack (chat, tasks, VM, model picker)
+  /// works with zero changes.
+  VoidCallback? onPasswordCreated;
+
+  /// Serializes actions; every public verb goes through this guard.
+  Future<T> _guarded<T>(Future<T> Function() body) async {
+    if (_busy) throw const OpenCodeNativeException('busy');
+    _busy = true;
+    try {
+      return await body();
+    } finally {
+      _busy = false;
+    }
+  }
+
+  void _emit(
+    OpenCodeNativePhase phase, {
+    String message = '',
+    double? progress,
+    String? logTail,
+  }) {
+    _state = OpenCodeNativeState(
+      phase: phase,
+      progress: progress,
+      message: message,
+      logTail: logTail ?? _state.logTail,
+    );
+    if (!_stateController.isClosed) {
+      _stateController.add(_state);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Filesystem layout
+  // ------------------------------------------------------------------
+
+  Future<Directory> get _installRoot => _installDirFactory();
+
+  Future<Directory> get _rootfsDir async {
+    final Directory root = await _installRoot;
+    return Directory('${root.path}/rootfs');
+  }
+
+  Future<File> get _markerFile async {
+    final Directory root = await _installRoot;
+    return File('${root.path}/installed.marker');
+  }
+
+  Future<File> get _passwordFile async {
+    final Directory root = await _installRoot;
+    return File('${root.path}/password');
+  }
+
+  /// Installed = marker file present (rootfs extraction finished and
+  /// provisioning can happen lazily at first boot).
+  Future<bool> get isInstalled async => (await _markerFile).exists();
+
+  // ------------------------------------------------------------------
+  // install()
+  // ------------------------------------------------------------------
+
+  /// Downloads, verifies and extracts the Ubuntu Base rootfs, then
+  /// generates the serve password. Re-running on an installed runtime
+  /// is a no-op success.
+  Future<void> install() => _guarded<void>(() async {
+    if (await isInstalled) {
+      _emit(OpenCodeNativePhase.stopped, message: 'already installed');
+      return;
+    }
+    final Directory root = await _installRoot;
+    final Directory rootfs = await _rootfsDir;
+    if (!await root.exists()) await root.create(recursive: true);
+    if (await rootfs.exists()) await rootfs.delete(recursive: true);
+    await rootfs.create(recursive: true);
+
+    _emit(OpenCodeNativePhase.installing, message: 'downloading', progress: 0);
+    final File tarball = File('${root.path}/ubuntu-base.tar.gz');
+    final IOSink sink = tarball.openWrite();
+    try {
+      await _downloadTarball(
+        Uri.parse(kRootfsUrl),
+        kRootfsSha256,
+        sink,
+        (double? p) => _emit(
+          OpenCodeNativePhase.installing,
+          message: 'downloading',
+          progress: p,
+        ),
+      );
+    } catch (e) {
+      await sink.close().catchError((Object _) {});
+      _emit(OpenCodeNativePhase.error, message: 'download failed: $e');
+      return;
+    }
+    await sink.flush();
+    await sink.close();
+
+    _emit(OpenCodeNativePhase.installing, message: 'extracting');
+    final List<String> executables = <String>[];
+    try {
+      await _extractTarball(tarball, rootfs, executables);
+    } catch (e) {
+      _emit(OpenCodeNativePhase.error, message: 'extract failed: $e');
+      return;
+    }
+    await tarball.delete().catchError((Object _) => File(''));
+    await _restoreExecBits(rootfs, executables);
+    await (await _markerFile).writeAsString(
+      DateTime.now().toIso8601String(),
+      flush: true,
+    );
+
+    // Generate + persist the serve password exactly once.
+    await _loadPassword();
+
+    _emit(OpenCodeNativePhase.stopped, message: 'installed');
+  });
+
+  /// Extracts the gzip tar into [target], refusing path escapes
+  /// (`../`, absolute entries) — the tarball is remote content. Every
+  /// entry whose tar mode carries an exec bit lands in [executables] so
+  /// [_restoreExecBits] can re-mark it afterwards (dart:io has no chmod).
+  Future<void> _extractTarball(
+    File tarball,
+    Directory target,
+    List<String> executables,
+  ) async {
+    final Uint8List bytes = await tarball.readAsBytes();
+    final Archive archive = TarDecoder().decodeBytes(
+      GZipDecoder().decodeBytes(bytes),
+    );
+    for (final ArchiveFile entry in archive) {
+      final String safeName = _safeEntryName(entry.name);
+      if (safeName.isEmpty) continue;
+      final String path = '${target.path}/$safeName';
+      if (entry.isFile) {
+        final File file = File(path);
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(entry.content as List<int>, flush: false);
+        // 0x49 == 0o111: user/group/other exec bits. Dart has no octal
+        // literals, so the tar mode's executable bits are tested in hex.
+        if ((entry.mode & 0x49) != 0) executables.add(path);
+      } else {
+        final Directory dir = Directory(path);
+        if (!await dir.exists()) await dir.create(recursive: true);
+      }
+    }
+  }
+
+  /// Normalizes one archive entry name: strips leading `./` / `/`,
+  /// refuses `..` traversal, keeps inner paths intact.
+  String _safeEntryName(String raw) {
+    String name = raw;
+    while (name.startsWith('./') || name.startsWith('/')) {
+      name = name.startsWith('./') ? name.substring(2) : name.substring(1);
+    }
+    if (name.isEmpty || name == '.') return '';
+    final List<String> segments = name
+        .split('/')
+        .where((String s) => s.isNotEmpty)
+        .toList();
+    if (segments.contains('..')) return '';
+    return segments.join('/');
+  }
+
+  /// Best-effort `chmod a+x` over the extracted executables (chunked,
+  /// /system/bin/chmod only on Android). proot's loader mmaps guest
+  /// ELF files without going through the kernel's execve, so serving
+  /// works even when a chunk fails — but apt/dpkg postinst scripts
+  /// `test -x` their helpers, so the bits matter.
+  Future<void> _restoreExecBits(Directory rootfs, List<String> paths) async {
+    if (!Platform.isAndroid || paths.isEmpty) return;
+    for (int i = 0; i < paths.length; i += _chmodChunk) {
+      final List<String> slice = paths.skip(i).take(_chmodChunk).toList();
+      try {
+        await Process.run('chmod', <String>['a+x', ...slice]);
+      } catch (_) {
+        // Non-fatal: the loader path tolerates missing bits.
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // start()
+  // ------------------------------------------------------------------
+
+  /// Boots proot and waits for `opencode serve` to answer on the
+  /// loopback port. Idempotent: a running server returns immediately.
+  Future<void> start() => _guarded<void>(() async {
+    if (_state.isRunning) return;
+    if (!await isInstalled) {
+      throw const OpenCodeNativeException(
+        'OpenCode Native is not installed — open Settings to install it',
+      );
+    }
+    final String pw = await _loadPassword();
+
+    final OpenCodeNativeInfo info = await _readNativeInfo();
+    final String? prootDir = info.nativeLibraryDir;
+    if (prootDir == null || prootDir.isEmpty) {
+      _emit(
+        OpenCodeNativePhase.error,
+        message: 'nativeLibraryDir unavailable on this platform',
+      );
+      throw const OpenCodeNativeException(
+        'proot runtime not found — OpenCode Native needs Android arm64',
+      );
+    }
+    final String proot = '$prootDir/$kProotBinary';
+    if (!await File(proot).exists()) {
+      _emit(
+        OpenCodeNativePhase.error,
+        message:
+            'libproot.so missing from nativeLibraryDir — the APK '
+            'build did not embed the proot binaries',
+      );
+      throw const OpenCodeNativeException('proot binaries not embedded');
+    }
+
+    final Directory rootfs = await _rootfsDir;
+    final Directory installRoot = await _installRoot;
+    _emit(OpenCodeNativePhase.starting, message: 'booting proot');
+
+    // resolv.conf: proot shares the host NETWORK but the guest resolver
+    // reads the guest file — write the DNS servers Android reported
+    // (public fallbacks keep apt working when the channel stays silent).
+    final List<String> dns = info.dnsServers
+        .where((String s) => s.trim().isNotEmpty)
+        .toList();
+    final String resolv = dns.isEmpty
+        ? 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n'
+        : dns.map((String s) => 'nameserver $s\n').join();
+    final File resolvFile = File('${rootfs.path}/etc/resolv.conf');
+    await resolvFile.parent.create(recursive: true);
+    await resolvFile.writeAsString(resolv, flush: true);
+
+    await _writeBootScript(rootfs);
+
+    final Map<String, String> env = <String, String>{
+      'HOME': '/root',
+      'TERM': 'xterm-256color',
+      'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      'LANG': 'C.UTF-8',
+      'DEBIAN_FRONTEND': 'noninteractive',
+      'PROOT_LOADER': '$prootDir/$kProotLoader',
+      'PROOT_LOADER_32': '$prootDir/$kProotLoader32',
+      'PROOT_TMP_DIR': installRoot.path,
+      'OPENCODE_PASSWORD': pw,
+    };
+
+    _exitedEarly = false;
+    final NativeProcessHandle process = await _launchProcess(proot, <String>[
+      '--kill-on-exit',
+      '--link2symlink',
+      '-r',
+      rootfs.path,
+      '-b',
+      '/dev',
+      '-b',
+      '/proc',
+      '-b',
+      '/sys',
+      '-0',
+      '/bin/sh',
+      '/root/.zagents/boot.sh',
+    ], env);
+    _process = process;
+    _monitor(process);
+
+    _emit(OpenCodeNativePhase.starting, message: 'waiting for serve');
+    final bool ready = await _waitUntilReady(pw);
+    if (!ready) {
+      await _stopInternal();
+      _emit(
+        OpenCodeNativePhase.error,
+        message: _exitedEarly
+            ? 'the proot/serve process exited before answering '
+                  '(see log)'
+            : 'opencode serve did not answer in time',
+      );
+      throw const OpenCodeNativeException(
+        'opencode serve did not become ready',
+      );
+    }
+    _emit(OpenCodeNativePhase.running, message: '127.0.0.1:$kServePort');
+  });
+
+  /// Idempotent boot script: provision once, then exec serve.
+  Future<void> _writeBootScript(Directory rootfs) async {
+    final Directory scriptDir = Directory('${rootfs.path}/root/.zagents');
+    if (!await scriptDir.exists()) await scriptDir.create(recursive: true);
+    final File script = File('${scriptDir.path}/boot.sh');
+    await script.writeAsString(_bootScript(kServePort), flush: true);
+  }
+
+  /// The guest-side first-boot + serve script. `[ -x … ] || [ -f … ]`
+  /// tolerates a partial chmod pass — proot's loader mmaps ELF files
+  /// without the kernel's execve, so a missing bit must not block boot.
+  static String _bootScript(int port) =>
+      '''
+#!/bin/sh
+# Generated by ZAgents OpenCodeNativeRuntime (v1.68.0).
+set -u
+LOG() { echo "[zagents-native] \$*"; }
+
+mkdir -p /root/zagents /root/.zagents
+
+# ---------- one-time provisioning --------------------------------
+if [ ! -f /root/.zagents/provisioned ]; then
+  LOG "first boot: apt update (can take a few minutes)"
+  apt-get update -y || LOG "apt-get update FAILED - continuing"
+
+  LOG "installing python3 nodejs npm curl ca-certificates git"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
+    python3 python3-pip nodejs npm curl ca-certificates git || \\
+    LOG "apt-get install FAILED - continuing"
+
+  LOG "installing opencode CLI (official installer)"
+  curl -fsSL https://opencode.ai/install | bash || \\
+    LOG "opencode installer failed, trying npm"
+
+  have_opencode() {
+    for c in /root/.opencode/bin/opencode /usr/local/bin/opencode \\
+             /usr/bin/opencode; do
+      if [ -x "\$c" ] || [ -f "\$c" ]; then return 0; fi
+    done
+    return 1
+  }
+
+  if ! have_opencode; then
+    LOG "npm fallback: opencode-ai"
+    npm install -g opencode-ai@latest || LOG "npm install failed too"
+  fi
+
+  touch /root/.zagents/provisioned
+  LOG "provisioning done"
+fi
+
+# ---------- locate the CLI and exec serve ------------------------
+OC=""
+for c in /root/.opencode/bin/opencode /usr/local/bin/opencode \\
+         /usr/bin/opencode; do
+  if [ -x "\$c" ] || [ -f "\$c" ]; then OC="\$c"; break; fi
+done
+if [ -z "\$OC" ]; then
+  LOG "FATAL: opencode CLI not found after provisioning"
+  exit 1
+fi
+
+LOG "starting opencode serve on 127.0.0.1:$port"
+exec "\$OC" serve --port $port --hostname 127.0.0.1
+''';
+
+  /// Loads the persisted serve password, generating one when the file
+  /// is missing/empty (and firing [onPasswordCreated] so the provider
+  /// preset learns it).
+  Future<String> _loadPassword() async {
+    final File file = await _passwordFile;
+    if (await file.exists()) {
+      final String raw = (await file.readAsString()).trim();
+      if (raw.isNotEmpty) {
+        _password = raw;
+        return raw;
+      }
+    }
+    final String pw = _passwordGenerator();
+    await file.writeAsString(pw, flush: true);
+    _password = pw;
+    onPasswordCreated?.call();
+    return pw;
+  }
+
+  /// Keeps [OpenCodeNativeState.logTail] fresh and flips the phase to
+  /// error when the process dies before/while serving.
+  void _monitor(NativeProcessHandle process) {
+    final List<String> lines = <String>[];
+    process.out.listen(
+      (List<int> data) {
+        lines.addAll(utf8.decode(data, allowMalformed: true).split('\n'));
+        if (lines.length > _logTailLines) {
+          lines.removeRange(0, lines.length - _logTailLines);
+        }
+        // The newest NON-EMPTY line becomes the status detail — a chunk
+        // ending in '\n' would otherwise make lines.last an empty
+        // string and blank the message.
+        String lastLine = '';
+        for (final String line in lines.reversed) {
+          if (line.trim().isNotEmpty) {
+            lastLine = line;
+            break;
+          }
+        }
+        _emit(
+          _state.phase,
+          logTail: lines.join('\n'),
+          message: lastLine.isEmpty ? _state.message : lastLine,
+        );
+      },
+      onError: (Object _) {},
+      cancelOnError: false,
+    );
+    unawaited(
+      process.exitCode.then((int code) {
+        if (_state.phase == OpenCodeNativePhase.starting) {
+          _exitedEarly = true;
+        } else if (_state.phase == OpenCodeNativePhase.running) {
+          _emit(
+            OpenCodeNativePhase.error,
+            message: 'serve process exited (code $code)',
+          );
+        }
+      }),
+    );
+  }
+
+  /// Polls the loopback /api/info endpoint until serve answers, bounded
+  /// by the injectable probe timeout and by the boot process staying
+  /// alive.
+  Future<bool> _waitUntilReady(String password) async {
+    final Uri base = Uri.parse('http://127.0.0.1:$kServePort');
+    final Stopwatch watch = Stopwatch()..start();
+    while (watch.elapsed < _probeTimeout) {
+      if (_exitedEarly) return false;
+      try {
+        if (await _probeServer(base, password)) return true;
+      } catch (_) {
+        // not up yet — keep polling
+      }
+      await Future<void>.delayed(_probeInterval);
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------------
+  // stop() / uninstall()
+  // ------------------------------------------------------------------
+
+  /// Kills the proot process tree. `--kill-on-exit` makes proot take its
+  /// traced children down with it; the guest serve dies with the root.
+  Future<void> stop() => _guarded<void>(_stopInternal);
+
+  Future<void> _stopInternal() async {
+    final NativeProcessHandle? process = _process;
+    _process = null;
+    if (process != null) {
+      try {
+        await process.kill();
+      } catch (_) {
+        // already gone
+      }
+    }
+    if (await isInstalled) {
+      _emit(OpenCodeNativePhase.stopped, message: 'stopped');
+    } else {
+      _emit(OpenCodeNativePhase.notInstalled, message: '');
+    }
+  }
+
+  /// Removes the whole embedded environment (rootfs + password +
+  /// markers).
+  Future<void> uninstall() => _guarded<void>(() async {
+    await _stopInternal();
+    final Directory root = await _installRoot;
+    if (await root.exists()) {
+      await root.delete(recursive: true);
+    }
+    _password = null;
+    _emit(OpenCodeNativePhase.notInstalled, message: '');
+  });
+
+  /// Used by the di.dart auto-start wrapper before ANY request goes to
+  /// the embedded server. Installed+stopped → boot it; already running
+  /// → nothing; not installed / failed start → descriptive failure the
+  /// chat surfaces as the answer's error text.
+  Future<void> ensureReady() async {
+    if (_state.isRunning) return;
+    if (_busy) {
+      // An install/start is already in flight — follow it to its end.
+      await for (final OpenCodeNativeState s in states) {
+        if (s.phase == OpenCodeNativePhase.running) return;
+        if (s.phase == OpenCodeNativePhase.error) {
+          throw OpenCodeNativeException(
+            'OpenCode Native failed to start: ${s.message}',
+          );
+        }
+        if (s.phase == OpenCodeNativePhase.notInstalled) break;
+      }
+      if (_state.isRunning) return;
+      if (!await isInstalled) {
+        throw const OpenCodeNativeException(
+          'OpenCode Native is not installed — open Settings → OpenCode '
+          'Native and press Install first',
+        );
+      }
+      return;
+    }
+    if (!await isInstalled) {
+      throw const OpenCodeNativeException(
+        'OpenCode Native is not installed — open Settings → OpenCode '
+        'Native and press Install first',
+      );
+    }
+    await start();
+  }
+
+  void dispose() {
+    final NativeProcessHandle? process = _process;
+    _process = null;
+    if (process != null) {
+      unawaited(process.kill().catchError((Object _) => false));
+    }
+    unawaited(_stateController.close());
+  }
+
+  // ------------------------------------------------------------------
+  // Production seams
+  // ------------------------------------------------------------------
+
+  static Future<OpenCodeNativeInfo> _channelNativeInfoReader() async {
+    if (!Platform.isAndroid) return const OpenCodeNativeInfo();
+    try {
+      final Object? raw = await const MethodChannel('zagents/native')
+          .invokeMethod('getRuntimeInfo');
+      if (raw is Map) {
+        return OpenCodeNativeInfo(
+          nativeLibraryDir: raw['nativeLibraryDir']?.toString(),
+          dnsServers:
+              (raw['dnsServers'] as List<dynamic>?)
+                  ?.map((Object? e) => e.toString())
+                  .toList() ??
+              const <String>[],
+        );
+      }
+    } on PlatformException {
+      // fall through
+    } on MissingPluginException {
+      // fall through (unit tests, hot restart)
+    }
+    return const OpenCodeNativeInfo();
+  }
+
+  static Future<NativeProcessHandle> _dartIoProcessLauncher(
+    String executable,
+    List<String> arguments,
+    Map<String, String> environment,
+  ) async {
+    final Process process = await Process.start(
+      executable,
+      arguments,
+      environment: environment,
+    );
+    return NativeProcessHandle(
+      exitCode: process.exitCode,
+      kill: () async => process.kill(),
+      out: _mergeStreams(process.stdout, process.stderr),
+    );
+  }
+
+  /// Two output streams into one broadcast tap without extra packages.
+  static Stream<List<int>> _mergeStreams(
+    Stream<List<int>> a,
+    Stream<List<int>> b,
+  ) {
+    final StreamController<List<int>> controller = StreamController<List<int>>(
+      sync: true,
+    );
+    int open = 2;
+    void done() {
+      open--;
+      if (open == 0) controller.close();
+    }
+
+    a.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: done,
+      cancelOnError: false,
+    );
+    b.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: done,
+      cancelOnError: false,
+    );
+    return controller.stream;
+  }
+
+  static Future<bool> _httpProbeServer(Uri baseUrl, String password) async {
+    final http.Client client = http.Client();
+    try {
+      final http.Response response = await client
+          .get(
+            Uri.parse('$baseUrl/api/info'),
+            headers: <String, String>{
+              'authorization':
+                  'Basic ${base64Encode(utf8.encode('opencode:$password'))}',
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+      return response.statusCode == HttpStatus.ok;
+    } finally {
+      client.close();
+    }
+  }
+
+  static Future<Directory> _documentsInstallDir() async {
+    final Directory base = await getApplicationDocumentsDirectory();
+    final Directory dir = Directory('${base.path}/opencode-native');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  static String _randomPassword() {
+    final Random random = Random.secure();
+    final StringBuffer out = StringBuffer();
+    for (int i = 0; i < 32; i++) {
+      out.write('0123456789abcdef'[random.nextInt(16)]);
+    }
+    return out.toString();
+  }
+
+  /// Streams [url] into [sink], verifying [expectedSha256] over the
+  /// received bytes; progress reports downloaded/total or null when the
+  /// server did not announce a size.
+  Future<void> _streamingTarballDownloader(
+    Uri url,
+    String expectedSha256,
+    IOSink sink,
+    void Function(double?) onProgress,
+  ) async {
+    final bool ownsClient = _injectedHttpClient == null;
+    final http.Client client = _injectedHttpClient ?? http.Client();
+    try {
+      final http.StreamedResponse response = await client.send(
+        http.Request('GET', url),
+      );
+      if (response.statusCode != HttpStatus.ok) {
+        throw OpenCodeNativeException(
+          'HTTP ${response.statusCode} for rootfs download',
+        );
+      }
+      final int? total = response.contentLength;
+      int received = 0;
+      final _DigestSink digestSink = _DigestSink();
+      final ByteConversionSink shaSink = sha256.startChunkedConversion(
+        digestSink,
+      );
+      await for (final List<int> chunk in response.stream) {
+        sink.add(chunk);
+        shaSink.add(chunk);
+        received += chunk.length;
+        if (total != null && total > 0) {
+          onProgress(received / total);
+        } else {
+          onProgress(null);
+        }
+      }
+      shaSink.close();
+      final String actual = digestSink.digest.toString();
+      if (actual != expectedSha256.toLowerCase()) {
+        throw OpenCodeNativeException(
+          'SHA-256 mismatch: expected $expectedSha256, got $actual',
+        );
+      }
+    } finally {
+      if (ownsClient) client.close();
+    }
+  }
+}
+
+/// Collects the [Digest] a chunked `sha256` conversion pushes at close.
+class _DigestSink implements Sink<Digest> {
+  Digest? digest;
+
+  @override
+  void add(Digest data) => digest = data;
+
+  @override
+  void close() {}
+}
