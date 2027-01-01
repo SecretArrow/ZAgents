@@ -32,7 +32,8 @@ import 'package:zagents/services/opencode_native_runtime.dart';
 
 void main() {
   final bool live = Platform.environment['OCN_LIVE'] == '1';
-  final String qemu = Platform.environment['QEMU_AARCH64'] ??
+  final String qemu =
+      Platform.environment['QEMU_AARCH64'] ??
       '/tmp/qemu-user/usr/bin/qemu-aarch64';
   final String liveDir =
       Platform.environment['OCN_LIVE_DIR'] ?? '/tmp/ocn-live';
@@ -55,43 +56,44 @@ void main() {
         installDirFactory: () async => tempRoot,
         // REAL progress sampling on the host (du exists on Linux).
         dirSizeReader: (String path) async {
-          final ProcessResult r =
-              await Process.run('du', <String>['-sk', path]);
+          final ProcessResult r = await Process.run('du', <String>[
+            '-sk',
+            path,
+          ]);
           if (r.exitCode != 0) return null;
           return int.tryParse(
-              (r.stdout as String).trim().split(RegExp(r'\s+')).first,
-            );
+            (r.stdout as String).trim().split(RegExp(r'\s+')).first,
+          );
         },
         // proot is substituted (see file comment): the guest binary and
         // its arguments/env are exactly what boot.sh would exec.
         launchProcess:
             (String exe, List<String> args, Map<String, String> env) async {
-          final Process p = await Process.start(
-            qemu,
-            <String>[
-              '-L',
-              '$liveDir/rootfs',
-              '$liveDir/rootfs/root/.opencode/bin/opencode',
-              'serve',
-              '--port',
-              '${OpenCodeNativeRuntime.kServePort}',
-              '--hostname',
-              '127.0.0.1',
-            ],
-            environment: <String, String>{
-              'HOME': tempRoot.path,
-              'PATH':
-                  '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-              'LANG': 'C.UTF-8',
-              'OPENCODE_PASSWORD': env['OPENCODE_PASSWORD'] ?? '',
+              final Process p = await Process.start(
+                qemu,
+                <String>[
+                  '-L',
+                  '$liveDir/rootfs',
+                  '$liveDir/rootfs/root/.opencode/bin/opencode',
+                  'serve',
+                  '--port',
+                  '${OpenCodeNativeRuntime.kServePort}',
+                  '--hostname',
+                  '127.0.0.1',
+                ],
+                environment: <String, String>{
+                  'HOME': tempRoot.path,
+                  'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+                  'LANG': 'C.UTF-8',
+                  'OPENCODE_PASSWORD': env['OPENCODE_PASSWORD'] ?? '',
+                },
+              );
+              return NativeProcessHandle(
+                exitCode: p.exitCode,
+                kill: () async => p.kill(),
+                out: _merge(p.stdout, p.stderr),
+              );
             },
-          );
-          return NativeProcessHandle(
-            exitCode: p.exitCode,
-            kill: () async => p.kill(),
-            out: _merge(p.stdout, p.stderr),
-          );
-        },
         probeTimeout: const Duration(minutes: 4),
         probeInterval: const Duration(seconds: 2),
       );
@@ -135,8 +137,9 @@ void main() {
 
         // The progress pipeline ran live: the extraction takes seconds,
         // so the 800 ms du sampler must have emitted real percentages.
-        final Iterable<OpenCodeNativeState> withProgress =
-            states.where((OpenCodeNativeState s) => s.progress != null);
+        final Iterable<OpenCodeNativeState> withProgress = states.where(
+          (OpenCodeNativeState s) => s.progress != null,
+        );
         expect(
           withProgress,
           isNotEmpty,
@@ -226,7 +229,11 @@ void main() {
         } on LlmException catch (e) {
           wireError = e.message;
         }
-        expect(resolved, firstModel, reason: 'the empty model must auto-resolve');
+        expect(
+          resolved,
+          firstModel,
+          reason: 'the empty model must auto-resolve',
+        );
         // LIVE-OBSERVED: opencode's public models have a free-tier quota;
         // an exhausted quota comes back as this exact server error — the
         // request still reached the real inference service end to end,
@@ -272,8 +279,9 @@ void main() {
 
 /// Two output streams into one tap (the production launcher's shape).
 Stream<List<int>> _merge(Stream<List<int>> a, Stream<List<int>> b) {
-  final StreamController<List<int>> controller =
-      StreamController<List<int>>(sync: true);
+  final StreamController<List<int>> controller = StreamController<List<int>>(
+    sync: true,
+  );
   int open = 2;
   void done() {
     open--;
