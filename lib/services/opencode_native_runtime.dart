@@ -416,7 +416,8 @@ class OpenCodeNativeRuntime {
       if (!info.isArm64) {
         _emit(
           OpenCodeNativePhase.error,
-          message: 'OpenCode Native needs an arm64-v8a device — this device '
+          message:
+              'OpenCode Native needs an arm64-v8a device — this device '
               'cannot run the bundled Ubuntu machine',
         );
         throw const OpenCodeNativeException(
@@ -528,8 +529,7 @@ class OpenCodeNativeRuntime {
     // plain-tar extraction works on tar builds that lack gzip support
     // (Android 7-8 ship no gunzip toy, so `tar -z` fails there), and the
     // dart:io gzip pass never holds the image in RAM.
-    final File plain =
-        File('${(await _installRoot).path}/bundled-rootfs.tar');
+    final File plain = File('${(await _installRoot).path}/bundled-rootfs.tar');
     try {
       await _resetDir(rootfs);
       await _gunzipTo(bundled, plain);
@@ -550,7 +550,8 @@ class OpenCodeNativeRuntime {
     if (bundleBytes > _inMemoryExtractLimit) {
       _emit(
         OpenCodeNativePhase.error,
-        message: 'extract failed: this device cannot unpack the bundled '
+        message:
+            'extract failed: this device cannot unpack the bundled '
             'rootfs ($bundleBytes bytes) — reinstall the APK',
       );
       return false;
@@ -799,11 +800,7 @@ class OpenCodeNativeRuntime {
     final Directory rootfs = await _rootfsDir;
     final Directory installRoot = await _installRoot;
     // A fresh boot must not inherit the previous attempt's log tail.
-    _emit(
-      OpenCodeNativePhase.starting,
-      message: 'booting proot',
-      logTail: '',
-    );
+    _emit(OpenCodeNativePhase.starting, message: 'booting proot', logTail: '');
 
     // resolv.conf: proot shares the host NETWORK but the guest resolver
     // reads the guest file — write the DNS servers Android reported
@@ -1231,7 +1228,8 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
     const double gb = 1024 * 1024 * 1024;
     _emit(
       OpenCodeNativePhase.error,
-      message: 'not enough free space: need at least '
+      message:
+          'not enough free space: need at least '
           '${(floorBytes / gb).toStringAsFixed(1)} GB, have '
           '${(free / gb).toStringAsFixed(1)} GB free',
     );
@@ -1321,8 +1319,9 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
       final ByteConversionSink shaSink = sha256.startChunkedConversion(
         digestSink,
       );
-      await for (final List<int> chunk
-          in response.stream.timeout(const Duration(minutes: 2))) {
+      await for (final List<int> chunk in response.stream.timeout(
+        const Duration(minutes: 2),
+      )) {
         sink.add(chunk);
         shaSink.add(chunk);
         received += chunk.length;
