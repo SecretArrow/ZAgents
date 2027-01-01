@@ -4,6 +4,34 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.70.1 — live-tested: the cold-boot catalog wait + the free-quota escape hatch
+
+This release comes from a REAL live run of the embedded machine on a
+host sandbox: the actual 258 MB bundle was unpacked by the production
+Dart code, the actual `opencode serve` was booted from it, and the
+app's own transport completed a chat turn against the real inference
+service — no mocks between the app and the server. Two live findings
+got fixed:
+
+* A cold first boot answers `/api/model` with an EMPTY list for
+  ~20-25 seconds (opencode fetches its models.dev snapshot in the
+  background; measured live). The auto-model resolver now polls the
+  catalog for up to a minute instead of dead-ending the first message
+  with no model.
+* opencode's public models ride a FREE TIER with a usage quota; an
+  exhausted quota surfaces as "Free usage limit reached" (observed
+  live). The chat error now appends the escape hatches: try again
+  later, or add your own provider API key to the opencode config inside
+  the embedded machine for paid models.
+* A reusable LIVE harness ships with the repo
+  (`test/live/opencode_native_live_test.dart` + `scripts/ocn_live_prep.sh`):
+  it boots the real serve under qemu-aarch64 from the published APK and
+  drives install → progress → boot → catalog → chat through the
+  production Dart code. Skipped unless OCN_LIVE=1, so CI is untouched.
+  Live results: 2/2 green (real extraction with monotonic du-sampled
+  progress; real serve, password-auth probe, 401 without the key,
+  catalog, auto-resolved model, real wire round-trip).
+
 ## v1.70.0 — OpenCode Native zero-setup: no API key, no model pick, real progress
 
 The v1.69.x audits proved the machine ships intact and the runtime is

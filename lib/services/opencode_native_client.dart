@@ -98,13 +98,30 @@ class OpenCodeNativeClient extends LlmClient {
         );
       }
     }
-    return _inner.complete(
-      config: effective,
-      messages: messages,
-      tools: tools,
-      onDelta: onDelta,
-      shouldAbort: shouldAbort,
-      cancelKey: cancelKey,
-    );
+    try {
+      return await _inner.complete(
+        config: effective,
+        messages: messages,
+        tools: tools,
+        onDelta: onDelta,
+        shouldAbort: shouldAbort,
+        cancelKey: cancelKey,
+      );
+    } on LlmException catch (e) {
+      // v1.70.1 — opencode's public models ride a free tier with a usage
+      // quota; when it runs out, the server answers with a usage-limit
+      // error (LIVE-observed). Append the practical escape hatches so
+      // the chat error tells the user what to do instead of dead-ending.
+      if (e.message.contains('Free usage limit reached')) {
+        throw LlmException(
+          '${e.message}\n\nOpenCode Native runs opencode\'s free public '
+          'models, which have a usage quota. Try again later, or add your '
+          'own provider API key to the opencode config inside the embedded '
+          'machine to use paid models.',
+          statusCode: e.statusCode,
+        );
+      }
+      rethrow;
+    }
   }
 }

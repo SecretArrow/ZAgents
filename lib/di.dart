@@ -313,36 +313,47 @@ final llmClientProvider = Provider<LlmClient>((ref) {
         final OpenCodeNativeRuntime nativeRuntime = ref.read(
           opencodeNativeRuntimeProvider,
         );
-        final AppSettings settings = ref.read(settingsProvider);
-        try {
-          final List<RemoteModel> models = await ref
-              .read(modelCatalogProvider)
-              .fetchModels(
-                baseUrl: settings.baseUrl,
-                apiKey: nativeRuntime.password ?? '',
-                engine: LlmEngine.opencodeNative,
-              );
-          if (models.isEmpty) return null;
-          final String id = models.first.id;
-          if (settings.engine == LlmEngine.opencodeNative &&
-              settings.model.trim().isEmpty) {
-            final List<ProviderPreset> presets = List<ProviderPreset>.from(
-              settings.presets,
-            );
-            final int index = presets.indexWhere(
-              (ProviderPreset p) => p.name == 'OpenCode Native',
-            );
-            if (index >= 0) {
-              presets[index] = presets[index].copyWith(model: id);
-            }
-            ref
-                .read(settingsProvider.notifier)
-                .update(settings.copyWith(model: id, presets: presets));
+        // v1.70.1 — the catalog can be EMPTY right after a cold first
+        // boot: opencode fetches its models.dev snapshot in the
+        // background and /api/model answers [] until that lands
+        // (LIVE-MEASURED: ~20-25 s on a cold cache). Poll for up to a
+        // minute instead of failing the first message.
+        List<RemoteModel> models = <RemoteModel>[];
+        for (int attempt = 0; attempt < 20; attempt++) {
+          try {
+            models = await ref
+                .read(modelCatalogProvider)
+                .fetchModels(
+                  baseUrl:
+                      'http://127.0.0.1:${OpenCodeNativeRuntime.kServePort}',
+                  apiKey: nativeRuntime.password ?? '',
+                  engine: LlmEngine.opencodeNative,
+                );
+          } catch (_) {
+            models = <RemoteModel>[];
           }
-          return id;
-        } catch (_) {
-          return null; // the transport error below is descriptive enough
+          if (models.isNotEmpty) break;
+          await Future<void>.delayed(const Duration(seconds: 2));
         }
+        if (models.isEmpty) return null;
+        final AppSettings settings = ref.read(settingsProvider);
+        final String id = models.first.id;
+        if (settings.engine == LlmEngine.opencodeNative &&
+            settings.model.trim().isEmpty) {
+          final List<ProviderPreset> presets = List<ProviderPreset>.from(
+            settings.presets,
+          );
+          final int index = presets.indexWhere(
+            (ProviderPreset p) => p.name == 'OpenCode Native',
+          );
+          if (index >= 0) {
+            presets[index] = presets[index].copyWith(model: id);
+          }
+          ref
+              .read(settingsProvider.notifier)
+              .update(settings.copyWith(model: id, presets: presets));
+        }
+        return id;
       },
     );
   }
