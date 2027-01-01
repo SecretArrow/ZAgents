@@ -34,16 +34,28 @@ class OpenCodeNativeClient extends LlmClient {
     required OpenCodeNativeRuntime runtime,
     http.Client? client,
     OpenCodeControlMode Function()? modeReader,
+    Future<String?> Function()? modelResolver,
   }) : // The runtime field cannot be an initializing formal
        // (`this._runtime`): a PRIVATE named parameter would make the
        // constructor uncallable from di.dart — the same ignore the
        // OpenCodeServeClient seams carry.
        // ignore: prefer_initializing_formals
        _runtime = runtime,
+       // The resolver is a plain callback seam — same private-field
+       // shape as the runtime above.
+       // ignore: prefer_initializing_formals
+       _modelResolver = modelResolver,
        _inner = OpenCodeServeClient(client: client, modeReader: modeReader),
        super(client: client);
 
   final OpenCodeNativeRuntime _runtime;
+
+  /// v1.70.0 — zero-setup model: a fresh OpenCode Native preset ships
+  /// with no model (the catalog is only known once the server is up).
+  /// When [complete] sees an empty model it asks this resolver (wired in
+  /// di.dart to the live password-authenticated catalog + persistence)
+  /// and uses the answer for the request.
+  final Future<String?> Function()? _modelResolver;
   final OpenCodeServeClient _inner;
 
   /// The wrapped session-protocol transport.
@@ -60,16 +72,29 @@ class OpenCodeNativeClient extends LlmClient {
   }) async {
     await _runtime.ensureReady();
     LlmConfig effective = config;
-    if (config.apiKey.trim().isEmpty) {
-      final String? pw = _runtime.password;
-      if (pw != null && pw.isNotEmpty) {
+    final String? pw = _runtime.password;
+    if (effective.apiKey.trim().isEmpty && pw != null && pw.isNotEmpty) {
+      effective = LlmConfig(
+        baseUrl: effective.baseUrl,
+        apiKey: pw,
+        model: effective.model,
+        maxTokens: effective.maxTokens,
+        engine: effective.engine,
+        conversationKey: effective.conversationKey,
+      );
+    }
+    // v1.70.0 — resolve the model on a fresh preset so the user never
+    // sees "model not set" for the embedded engine.
+    if (effective.model.trim().isEmpty && _modelResolver != null) {
+      final String? resolved = await _modelResolver();
+      if (resolved != null && resolved.trim().isNotEmpty) {
         effective = LlmConfig(
-          baseUrl: config.baseUrl,
-          apiKey: pw,
-          model: config.model,
-          maxTokens: config.maxTokens,
-          engine: config.engine,
-          conversationKey: config.conversationKey,
+          baseUrl: effective.baseUrl,
+          apiKey: effective.apiKey,
+          model: resolved.trim(),
+          maxTokens: effective.maxTokens,
+          engine: effective.engine,
+          conversationKey: effective.conversationKey,
         );
       }
     }

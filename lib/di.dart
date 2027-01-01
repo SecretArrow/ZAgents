@@ -305,6 +305,45 @@ final llmClientProvider = Provider<LlmClient>((ref) {
     return OpenCodeNativeClient(
       runtime: ref.watch(opencodeNativeRuntimeProvider),
       modeReader: controlModeReader,
+      // v1.70.0 — zero-setup model resolution: the first message on a
+      // fresh OpenCode Native preset has no model yet. Fetch the live
+      // catalog (authenticated with the runtime password) and persist
+      // the first entry, so the picker and every later send see it.
+      modelResolver: () async {
+        final OpenCodeNativeRuntime nativeRuntime = ref.read(
+          opencodeNativeRuntimeProvider,
+        );
+        final AppSettings settings = ref.read(settingsProvider);
+        try {
+          final List<RemoteModel> models = await ref
+              .read(modelCatalogProvider)
+              .fetchModels(
+                baseUrl: settings.baseUrl,
+                apiKey: nativeRuntime.password ?? '',
+                engine: LlmEngine.opencodeNative,
+              );
+          if (models.isEmpty) return null;
+          final String id = models.first.id;
+          if (settings.engine == LlmEngine.opencodeNative &&
+              settings.model.trim().isEmpty) {
+            final List<ProviderPreset> presets = List<ProviderPreset>.from(
+              settings.presets,
+            );
+            final int index = presets.indexWhere(
+              (ProviderPreset p) => p.name == 'OpenCode Native',
+            );
+            if (index >= 0) {
+              presets[index] = presets[index].copyWith(model: id);
+            }
+            ref
+                .read(settingsProvider.notifier)
+                .update(settings.copyWith(model: id, presets: presets));
+          }
+          return id;
+        } catch (_) {
+          return null; // the transport error below is descriptive enough
+        }
+      },
     );
   }
   return AgentRouterLlmClient();

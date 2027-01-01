@@ -578,11 +578,17 @@ class ChatController extends Notifier<ChatState> {
 
     final settings = ref.read(settingsProvider);
     final AppStrings strings = appStringsFor(settings.languageCode);
-    if (settings.apiKey.trim().isEmpty) {
+    // v1.70.0 — OpenCode Native is ZERO-SETUP: its key (the runtime
+    // password) and its model are resolved by the transport itself, so a
+    // fresh install with an empty preset must not be rejected here —
+    // that rejection was the "it asks for an API key" bug that blocked
+    // the very first message which would have auto-installed it.
+    final bool nativeEngine = settings.engine == LlmEngine.opencodeNative;
+    if (!nativeEngine && settings.apiKey.trim().isEmpty) {
       state = state.copyWith(error: strings.missingApiKey);
       return;
     }
-    if (settings.model.trim().isEmpty) {
+    if (!nativeEngine && settings.model.trim().isEmpty) {
       state = state.copyWith(error: strings.modelNotSet);
       return;
     }
@@ -720,8 +726,13 @@ class ChatController extends Notifier<ChatState> {
     if (trimmed.isEmpty) return 'empty prompt';
     if (!_alive) return 'app shutting down';
     final settings = ref.read(settingsProvider);
-    if (settings.apiKey.trim().isEmpty) return 'missing API key';
-    if (settings.model.trim().isEmpty) return 'model not set';
+    // v1.70.0 — same zero-setup rule as the main send path: OpenCode
+    // Native resolves key+model inside its transport.
+    final bool nativeEngine = settings.engine == LlmEngine.opencodeNative;
+    if (!nativeEngine && settings.apiKey.trim().isEmpty) {
+      return 'missing API key';
+    }
+    if (!nativeEngine && settings.model.trim().isEmpty) return 'model not set';
 
     final String? target =
         (targetSessionId == null || targetSessionId.trim().isEmpty)
@@ -1530,11 +1541,14 @@ class ChatController extends Notifier<ChatState> {
   bool _passesConnectionChecks() {
     final settings = ref.read(settingsProvider);
     final AppStrings strings = appStringsFor(settings.languageCode);
-    if (settings.apiKey.trim().isEmpty) {
+    // v1.70.0 — OpenCode Native is zero-setup (key + model come from the
+    // embedded runtime); every other engine keeps the strict checks.
+    final bool nativeEngine = settings.engine == LlmEngine.opencodeNative;
+    if (!nativeEngine && settings.apiKey.trim().isEmpty) {
       state = state.copyWith(error: strings.missingApiKey);
       return false;
     }
-    if (settings.model.trim().isEmpty) {
+    if (!nativeEngine && settings.model.trim().isEmpty) {
       state = state.copyWith(error: strings.modelNotSet);
       return false;
     }

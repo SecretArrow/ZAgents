@@ -8,6 +8,7 @@ import '../../di.dart';
 import '../../l10n/app_strings.dart';
 import '../../models/models.dart';
 import '../../services/model_catalog.dart';
+import '../../services/opencode_native_runtime.dart';
 import '../theme.dart';
 import 'paged_list.dart';
 
@@ -106,7 +107,14 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     super.dispose();
   }
 
-  bool get _hasApiKey => ref.read(settingsProvider).apiKey.trim().isNotEmpty;
+  bool get _hasApiKey {
+    final AppSettings settings = ref.read(settingsProvider);
+    // v1.70.0 — OpenCode Native authenticates with the runtime-generated
+    // serve password, never a user key: its catalog must not be gated on
+    // one (that gate was the picker's "needs an API key" dead end).
+    if (settings.engine == LlmEngine.opencodeNative) return true;
+    return settings.apiKey.trim().isNotEmpty;
+  }
 
   /// Model ids cached on the active preset from the last successful
   /// fetch — the offline mirror of this provider's catalog.
@@ -163,9 +171,16 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
   /// shows a catalog error the user cannot fix from here. Boot failures
   /// fall through so fetchModels surfaces the transport error instead.
   Future<List<RemoteModel>> _fetchCatalog(AppSettings settings) async {
+    String apiKey = settings.apiKey;
     if (settings.engine == LlmEngine.opencodeNative) {
       try {
-        await ref.read(opencodeNativeRuntimeProvider).ensureReady();
+        final OpenCodeNativeRuntime runtime = ref.read(
+          opencodeNativeRuntimeProvider,
+        );
+        await runtime.ensureReady();
+        // The embedded server authenticates with the runtime password.
+        final String? pw = runtime.password;
+        if (pw != null && pw.isNotEmpty) apiKey = pw;
       } catch (_) {
         // fall through — the fetch below reports the failure
       }
@@ -174,7 +189,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
         .read(modelCatalogProvider)
         .fetchModels(
           baseUrl: settings.baseUrl,
-          apiKey: settings.apiKey,
+          apiKey: apiKey,
           engine: settings.engine,
         )
         .then<List<RemoteModel>>(

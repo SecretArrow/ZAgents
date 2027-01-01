@@ -25,6 +25,7 @@ import '../widgets/module_repair_card.dart';
 import '../widgets/module_setup_sheet.dart';
 import '../widgets/app_message.dart';
 import '../widgets/avatar_companion.dart';
+import '../widgets/native_runtime_banner.dart';
 import '../widgets/voice_call_panel.dart';
 import '../../services/update_checker.dart' show UpdateCheckResult;
 import 'providers_screen.dart';
@@ -286,6 +287,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   const ModuleRepairCard(),
                   const _ConfirmationCard(),
                   const _ModuleSetupBanner(),
+                  // v1.70.0 — while the embedded OpenCode Native machine
+                  // unpacks or boots behind a first message, the chat shows
+                  // real progress instead of a silent wait.
+                  const NativeRuntimeBanner(),
                   // v1.59.0 — the chat-anchored voice call panel: renders
                   // only while a call is live; the spoken exchange lands in
                   // the chat above it.

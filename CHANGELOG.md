@@ -4,6 +4,42 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.70.0 — OpenCode Native zero-setup: no API key, no model pick, real progress
+
+The v1.69.x audits proved the machine ships intact and the runtime is
+robust — but the app could still ASK THE USER FOR THINGS the embedded
+engine owns: selecting OpenCode Native on a fresh install and sending
+the first message was rejected with "missing API key" (the preset's key
+IS the runtime-generated serve password, which only exists after the
+install that very message was supposed to trigger), the model picker
+refused to load its catalog without a key, and a fresh preset had no
+model at all ("model not set"). All three dead ends are gone.
+
+* Send/edit/regenerate/cron validation skips the key AND model checks
+  for the native engine — the transport resolves both itself.
+* The transport now auto-resolves the model: an empty model on a native
+  request fetches the live password-authenticated catalog, uses its
+  first entry, and persists it to the preset + active connection, so
+  the picker and every later send are pre-filled.
+* The model picker treats the native engine as always-authenticated and
+  injects the runtime password into the catalog fetch; the Tasks screen
+  substitutes the runtime password for a native preset whose key is not
+  synced yet.
+* A REAL extraction progress bar: while the ~700 MB rootfs unpacks the
+  runtime samples the extracted tree (du -sk, throttled, monotonic
+  2-98%) and emits percentage progress — shown in the Settings card AND
+  in a new chat banner above the composer (determinate bar + % while
+  unpacking, indeterminate spinner + status detail while proot/serve
+  boots). Sampling is best-effort: a failing/absent du never breaks the
+  install, tiny bundles skip the sampler entirely.
+* The extraction tiers moved behind a single try/finally so the
+  sampler timer dies on every exit path (success, fallback, failure) —
+  no leaked timers, no UI lag.
+* Tests: 4 widget tests for the banner (idle/determinate/indeterminate/
+  non-native) + resolver tests (empty model resolves, preset model
+  never does) + progress-math tests. Suite: 1912/1912 green, analyze
+  clean.
+
 ## v1.69.7 — the release-gate fix: merged-usr /bin is a symlink, not a directory
 
 The v1.69.6 run rebuilt the 258 MB bundle cleanly and died on the NEW

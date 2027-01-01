@@ -129,8 +129,21 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
         serve ??= preset;
       }
     }
-    if (activeNative && native != null) return native;
-    return serve ?? native;
+    final ProviderPreset? chosen =
+        (activeNative && native != null) ? native : (serve ?? native);
+    // v1.70.0 — a fresh native preset carries no key until the first
+    // install generates the serve password; substitute the runtime's
+    // live password so the probe/VM paths never 401 on a zero-setup
+    // install.
+    if (chosen != null &&
+        chosen.engine == LlmEngine.opencodeNative &&
+        chosen.apiKey.trim().isEmpty) {
+      final String? pw = ref.read(opencodeNativeRuntimeProvider).password;
+      if (pw != null && pw.isNotEmpty) {
+        return chosen.copyWith(apiKey: pw);
+      }
+    }
+    return chosen;
   }
 
   /// Probes the connected server: version + active session count.

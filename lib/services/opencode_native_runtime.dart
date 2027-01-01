@@ -65,6 +65,7 @@ import 'dart:math';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -211,6 +212,7 @@ class OpenCodeNativeRuntime {
     String Function()? passwordGenerator,
     FreeSpaceReader? readFreeBytes,
     int? minBundleBytes,
+    Future<int?> Function(String path)? dirSizeReader,
     http.Client? httpClient,
     Duration? probeTimeout,
     Duration? probeInterval,
@@ -226,6 +228,7 @@ class OpenCodeNativeRuntime {
     _passwordGenerator = passwordGenerator ?? _randomPassword;
     _readFreeBytes = readFreeBytes ?? _channelFreeSpaceReader;
     _minBundleBytes = minBundleBytes ?? _defaultMinBundleBytes;
+    _dirSizeReader = dirSizeReader ?? _duDirSizeKb;
     _injectedHttpClient = httpClient;
     _probeTimeout = probeTimeout ?? _defaultProbeTimeout;
     _probeInterval = probeInterval ?? _defaultProbeInterval;
@@ -295,6 +298,7 @@ class OpenCodeNativeRuntime {
   late final String Function() _passwordGenerator;
   late final FreeSpaceReader _readFreeBytes;
   late final int _minBundleBytes;
+  late final Future<int?> Function(String path) _dirSizeReader;
   late final http.Client? _injectedHttpClient;
   late final Duration _probeTimeout;
   late final Duration _probeInterval;
@@ -515,6 +519,23 @@ class OpenCodeNativeRuntime {
   Future<bool> _installFromBundle(File bundled, Directory rootfs) async {
     _emit(OpenCodeNativePhase.installing, message: 'extracting bundled rootfs');
     final List<String> executables = <String>[];
+    // v1.70.0 — a ~700 MB unpack takes minutes; sample the extracted
+    // tree while tar runs so the Settings card and the chat banner show
+    // a REAL progress bar instead of a blind spinner. The timer dies on
+    // every exit path (success, fallback tier, failure).
+    final Timer? progress = _startExtractionProgress(bundled, rootfs);
+    try {
+      return await _extractBundledTiers(bundled, rootfs, executables);
+    } finally {
+      progress?.cancel();
+    }
+  }
+
+  Future<bool> _extractBundledTiers(
+    File bundled,
+    Directory rootfs,
+    List<String> executables,
+  ) async {
     // Tier 1: OS tar one-shot (the fast path on every modern platform).
     // Every tier starts from an EMPTY rootfs: a half-extracted tree from a
     // failed tier must never be layered over by the next attempt.
@@ -1209,6 +1230,70 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
       return response.statusCode == HttpStatus.ok;
     } finally {
       client.close();
+    }
+  }
+
+  /// Samples the growing rootfs (`du -sk`) while an extraction tier
+  /// runs and emits monotonic 2-98% progress. Expected size derives
+  /// from the bundle (~2.85x gzip for this image). Null for tiny bundles
+  /// (tests, dev) or when no size reader can work on this platform.
+  Timer? _startExtractionProgress(File bundled, Directory rootfs) {
+    final int bundleBytes = bundled.lengthSync();
+    if (bundleBytes < 1024 * 1024) return null;
+    double maxProgress = 0.0;
+    bool sampling = false;
+    return Timer.periodic(const Duration(milliseconds: 800), (_) async {
+      if (sampling) return;
+      sampling = true;
+      try {
+        final int? kb = await _dirSizeReader(rootfs.path);
+        if (kb == null) return;
+        final double clamped = progressFor(
+          extractedBytes: kb * 1024,
+          bundleBytes: bundleBytes,
+        );
+        if (clamped <= maxProgress) return;
+        maxProgress = clamped;
+        _emit(
+          OpenCodeNativePhase.installing,
+          message: 'extracting bundled rootfs',
+          progress: clamped,
+        );
+      } catch (_) {
+        // progress sampling is best-effort — never break the install
+      } finally {
+        sampling = false;
+      }
+    });
+  }
+
+  /// Pure progress math for the extraction sampler (visible for tests):
+  /// extracted/expected clamped into an honest 2-98% window, where the
+  /// expected unpacked size is ~2.85x the gzip bundle for this image.
+  @visibleForTesting
+  static double progressFor({
+    required int extractedBytes,
+    required int bundleBytes,
+  }) {
+    final int expectedBytes = (bundleBytes * 2.85).round();
+    if (expectedBytes <= 0) return 0.02;
+    return (extractedBytes / expectedBytes).clamp(0.02, 0.98).toDouble();
+  }
+
+  /// `du -sk` through toybox (Android only); null when unavailable.
+  static Future<int?> _duDirSizeKb(String path) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final ProcessResult result = await Process.run(
+        '/system/bin/du',
+        <String>['-sk', path],
+      );
+      if (result.exitCode != 0) return null;
+      final String out = (result.stdout as String).trim();
+      if (out.isEmpty) return null;
+      return int.tryParse(out.split(RegExp(r'\s+')).first);
+    } catch (_) {
+      return null;
     }
   }
 
