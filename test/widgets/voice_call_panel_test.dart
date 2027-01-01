@@ -100,6 +100,9 @@ void main() {
           VoiceSttService(
             engine: stt,
             rearmGap: const Duration(milliseconds: 50),
+            // The watchdog is production hardening; a fake-async test
+            // ending mid-call would fail on its armed timer.
+            enableSilenceWatchdog: false,
           ),
         ),
         voiceTtsServiceProvider.overrideWithValue(VoiceTtsService(engine: tts)),

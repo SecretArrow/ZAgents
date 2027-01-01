@@ -1394,7 +1394,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         };
         final bool busy =
             native.phase == OpenCodeNativePhase.installing ||
-            native.phase == OpenCodeNativePhase.starting;
+            native.phase == OpenCodeNativePhase.starting ||
+            runtime.isBusy;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,

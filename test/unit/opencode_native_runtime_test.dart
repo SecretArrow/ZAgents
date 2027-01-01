@@ -96,6 +96,9 @@ void main() {
         probeServer: prober ?? _proberReady(readyAfterProbes),
         installDirFactory: () async => installDir,
         passwordGenerator: passwordGenerator ?? () => 'fixed-password-123',
+        // Tests install a tiny fake bundle; production's 30 MB truncation
+        // floor would reject it (v1.69.6 sanity gate).
+        minBundleBytes: 0,
         probeTimeout: const Duration(milliseconds: 400),
         probeInterval: const Duration(milliseconds: 10),
       );

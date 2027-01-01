@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Build
+import android.os.StatFs
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -268,11 +269,36 @@ class MainActivity : FlutterFragmentActivity() {
                         } catch (_: Exception) {
                             emptyList<String>()
                         }
+                        // v1.69.6 — ABI facts so Dart can refuse the arm64
+                        // rootfs on v7a/x86_64 installs BEFORE any download.
+                        val isArm64 = try {
+                            Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
+                        } catch (_: Exception) {
+                            true
+                        }
                         result.success(
                             mapOf(
                                 "nativeLibraryDir" to (dir ?: ""),
                                 "dnsServers" to dns,
+                                "isArm64" to isArm64,
                             ),
+                        )
+                    }
+                    "getDiskInfo" -> {
+                        // v1.69.6 — StatFs numbers for the install-root
+                        // free-space gate (the rootfs unpack needs ~1.5 GB).
+                        val path = call.argument<String>("path")
+                        result.success(
+                            try {
+                                val stat = StatFs(File(path ?: applicationInfo.dataDir).absolutePath)
+                                mapOf(
+                                    "path" to (path ?: ""),
+                                    "freeBytes" to stat.availableBytes,
+                                    "totalBytes" to stat.totalBytes,
+                                )
+                            } catch (e: Exception) {
+                                mapOf("path" to (path ?: ""), "freeBytes" to null)
+                            },
                         )
                     }
                     else -> result.notImplemented()

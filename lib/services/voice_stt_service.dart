@@ -87,8 +87,10 @@ class VoiceSttService {
     SpeechToText? engine,
     this.rearmGap = const Duration(milliseconds: 300),
     int Function()? nowMicros,
+    bool enableSilenceWatchdog = true,
   }) : _engine = engine ?? SpeechToText(),
-       _ownWatch = Stopwatch() {
+       _ownWatch = Stopwatch(),
+       _silenceWatchdogEnabled = enableSilenceWatchdog {
     _ownWatch.start();
     _nowMicros = nowMicros;
   }
@@ -126,6 +128,23 @@ class VoiceSttService {
   Duration? _pauseFor;
   Timer? _rearmTimer;
   int _lastListeningMicros = -1;
+
+  /// v1.69.6 — the Dart-side SILENCE WATCHDOG (see [_armSilenceWatchdog]):
+  /// the plugin's `pauseFor` endpointing is trusted but verified — this
+  /// timer, reset on every partial/final result, ends a session whose
+  /// platform ignored the threshold, so the sentence still lands as one
+  /// settled final and the re-arm loop continues.
+  Timer? _silenceWatchdog;
+
+  /// v1.69.6 — tests disable the watchdog: a fake-async widget test
+  /// that ends mid-call would otherwise fail on the armed 2 s timer.
+  /// Production always keeps it on.
+  final bool _silenceWatchdogEnabled;
+
+  /// True while the watchdog's own engine stop is in flight, so the
+  /// final flush that stop produces cannot re-arm the watchdog against
+  /// a session that is already ending.
+  bool _silenceStopInFlight = false;
 
   void Function(String text)? _onPartial;
   void Function(String text)? _onFinal;
@@ -207,6 +226,14 @@ class VoiceSttService {
     if (_listening && resolved == _activeLocaleId) {
       return;
     }
+    // v1.69.6 — re-claim the plugin's callback routing BEFORE the fresh
+    // session (see [_reclaimChannel]): a composer dictation that
+    // initialized after this service's ready probe was cached owns the
+    // plugin's single status/error channel, and the call would go deaf
+    // after its first utterance (no done/notListening/error events ever
+    // reach the re-arm loop). Skipped while already listening in the
+    // same locale (the return above) — a live session is never touched.
+    await _reclaimChannel();
     final bool ready = await isReady();
     if (!ready) {
       _notifyError('error_not_initialized');
@@ -273,6 +300,8 @@ class VoiceSttService {
         return;
       }
       _refusedRears = 0;
+      _silenceStopInFlight = false;
+      _armSilenceWatchdog();
     } catch (error) {
       _listening = false;
       if (generation != _generation) {
@@ -362,6 +391,8 @@ class VoiceSttService {
       }
       _listening = true;
       _refusedRears = 0;
+      _silenceStopInFlight = false;
+      _armSilenceWatchdog();
     } catch (_) {
       if (generation != _generation || !_callMode) return;
       _refuseRearm(generation);
@@ -388,8 +419,53 @@ class VoiceSttService {
     _generation++;
     _rearmTimer?.cancel();
     _rearmTimer = null;
+    _cancelSilenceWatchdog();
+    _silenceStopInFlight = false;
     _listening = false;
     _activeLocaleId = null;
+  }
+
+  /// v1.69.6 — (re)starts the SILENCE WATCHDOG: one timer, reset on
+  /// every partial or final result, firing only while a CALL session is
+  /// listening with a configured threshold ([_pauseFor]). A no-op in
+  /// one-shot mode, without a threshold, or while the watchdog's own
+  /// stop flush is in flight — that flush must not restart the very
+  /// clock it just enforced.
+  void _armSilenceWatchdog() {
+    if (!_silenceWatchdogEnabled) return;
+    _silenceWatchdog?.cancel();
+    _silenceWatchdog = null;
+    final Duration? pauseFor = _pauseFor;
+    if (!_callMode || !_listening || pauseFor == null || _silenceStopInFlight) {
+      return;
+    }
+    _silenceWatchdog = Timer(pauseFor, () {
+      _silenceWatchdog = null;
+      if (!_callMode || !_listening || _silenceStopInFlight) return;
+      // The platform's own endpointing did not fire — end the sentence
+      // ourselves: the engine stop flushes the accumulated words as ONE
+      // settled final (the plugin's finalTimeout promotes a stubborn
+      // last partial) and the terminal status re-arms the loop exactly
+      // like the plugin's own stop would have.
+      _silenceStopInFlight = true;
+      unawaited(_stopEngineForSilence());
+    });
+  }
+
+  void _cancelSilenceWatchdog() {
+    _silenceWatchdog?.cancel();
+    _silenceWatchdog = null;
+  }
+
+  /// The watchdog's engine stop — failures stay quiet: the session is
+  /// over for the loop regardless, and the terminal status (or a later
+  /// re-arm refusal) owns what happens next.
+  Future<void> _stopEngineForSilence() async {
+    try {
+      await _engine.stop();
+    } catch (_) {
+      // The platform already ended the session — nothing left to flush.
+    }
   }
 
   int _now() => _nowMicros?.call() ?? _ownWatch.elapsedMicroseconds;
@@ -402,6 +478,34 @@ class VoiceSttService {
   String _sttLocaleFor(String localeCode) {
     final VoiceLanguage? row = voiceLanguageByCode(localeCode);
     return row?.sttLocale ?? 'en_US';
+  }
+
+  /// v1.69.6 — hands the plugin's callback routing back to THIS service.
+  ///
+  /// package:speech_to_text delivers status/error (and result) events
+  /// through ONE static method-channel handler owned by whichever
+  /// [SpeechToText] instance called `initialize()` LAST — the composer
+  /// dictation ([SpeechService]) and this call recognizer each hold
+  /// their own instance, so a dictation that initialized after this
+  /// service's ready probe was cached steals every `done` /
+  /// `notListening` / error event: the re-arm loop never hears a session
+  /// end and the call goes deaf after its first utterance. Re-running
+  /// `initialize` with this service's own callbacks right before a
+  /// fresh [listen] re-registers the handler (idempotent at the platform
+  /// level — the recognizer is already up and the permission already
+  /// granted). Skipped on first use: [isReady]'s own initialize wires
+  /// the same callbacks.
+  Future<void> _reclaimChannel() async {
+    if (_ready != true) return;
+    try {
+      await _engine.initialize(
+        onError: _onPlatformError,
+        onStatus: _onPlatformStatus,
+      );
+    } catch (_) {
+      // The cached ready verdict stands — a truly dead engine surfaces
+      // through the session machinery's onError as usual.
+    }
   }
 
   Future<bool> _initialize() async {
@@ -433,6 +537,10 @@ class VoiceSttService {
   }
 
   void _onPlatformResult(SpeechRecognitionResult result) {
+    // v1.69.6 — every new word (partial or final) pushes the silence
+    // sentence further out; the watchdog only fires on a truly silent
+    // session (see [_armSilenceWatchdog]).
+    _armSilenceWatchdog();
     final String words = result.recognizedWords;
     if (result.finalResult) {
       // A settled final is proof the line is alive and producing —
@@ -461,6 +569,8 @@ class VoiceSttService {
         // A session that reports listening is a healthy session — the
         // v1.62.0 refusal ladder starts over with it.
         _refusedRears = 0;
+        _silenceStopInFlight = false;
+        _armSilenceWatchdog();
       case SpeechToText.notListeningStatus:
         // Microphone closed but the final flush may still arrive —
         // done/error/stop truly end the session for the UI. v1.62.0:
@@ -472,11 +582,13 @@ class VoiceSttService {
         // replaces the timer (single-flight), and the race shield
         // aborts a wrongly armed timer.
         _listening = false;
+        _cancelSilenceWatchdog();
         if (_callMode) {
           _scheduleRearm(_generation, gap: rearmGap * 4);
         }
       case SpeechToText.doneStatus:
         _listening = false;
+        _cancelSilenceWatchdog();
         // Android's dictation session ends here after EVERY settled
         // utterance — the re-arm is what makes the call continuous.
         if (_callMode) {
@@ -488,6 +600,7 @@ class VoiceSttService {
   void _onPlatformError(SpeechRecognitionError error) {
     // cancelOnError is on: the platform ends the session itself.
     _listening = false;
+    _cancelSilenceWatchdog();
     // v1.62.0 — a revoked mic disarms the loop IMMEDIATELY: the OS
     // will refuse every re-listen until the user re-grants the
     // permission, so retry churn would only burn battery and hide

@@ -1,6 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Agent butuh akses internet untuk memanggil provider AI & browsing -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- v1.69.6 — ConnectivityManager.getLinkProperties (the OpenCode Native
+         DNS resolver feed) requires this; it only merged in transitively
+         via a plugin before, so a plugin update could have silently
+         dropped it and degraded the guest resolver to public DNS. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- Background agent runs: foreground service + wake lock keep the
          process (Dart agent loop + headless WebView) alive off-screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

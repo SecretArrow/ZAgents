@@ -57,8 +57,10 @@ import 'dart:io'
         Link,
         Platform,
         Process,
+        ProcessException,
         ProcessResult,
-        zlib;
+        RandomAccessFile,
+        gzip;
 import 'dart:math';
 
 import 'package:archive/archive.dart';
@@ -136,10 +138,15 @@ class OpenCodeNativeInfo {
   const OpenCodeNativeInfo({
     this.nativeLibraryDir,
     this.dnsServers = const <String>[],
+    this.isArm64 = true,
   });
 
   final String? nativeLibraryDir;
   final List<String> dnsServers;
+
+  /// v1.69.6 — whether this device can run the arm64 rootfs at all.
+  /// Defaults to true so non-Android hosts (tests, desktop) never gate.
+  final bool isArm64;
 }
 
 /// Handle to a launched long-lived process. Production wraps
@@ -187,8 +194,12 @@ typedef RootfsTarballDownloader = Future<void> Function(
 /// Install-dir seam — production: `<documents>/opencode-native`.
 typedef InstallDirFactory = Future<Directory> Function();
 
+/// Free-space seam — production asks the `zagents/native` channel for
+/// StatFs numbers; tests inject a constant. Null = unknown (skip gate).
+typedef FreeSpaceReader = Future<int?> Function(String path);
+
 /// The runtime itself. ONE instance lives for the whole app life (see
-/// di.dart); every public action is serialized through [_busy] so a
+/// di.dart); every public action is serialized through [_inFlight] so a
 /// Settings double-tap can never run two installs at once.
 class OpenCodeNativeRuntime {
   OpenCodeNativeRuntime({
@@ -198,6 +209,8 @@ class OpenCodeNativeRuntime {
     RootfsTarballDownloader? downloadTarball,
     InstallDirFactory? installDirFactory,
     String Function()? passwordGenerator,
+    FreeSpaceReader? readFreeBytes,
+    int? minBundleBytes,
     http.Client? httpClient,
     Duration? probeTimeout,
     Duration? probeInterval,
@@ -211,6 +224,8 @@ class OpenCodeNativeRuntime {
     _downloadTarball = downloadTarball ?? _streamingTarballDownloader;
     _installDirFactory = installDirFactory ?? _documentsInstallDir;
     _passwordGenerator = passwordGenerator ?? _randomPassword;
+    _readFreeBytes = readFreeBytes ?? _channelFreeSpaceReader;
+    _minBundleBytes = minBundleBytes ?? _defaultMinBundleBytes;
     _injectedHttpClient = httpClient;
     _probeTimeout = probeTimeout ?? _defaultProbeTimeout;
     _probeInterval = probeInterval ?? _defaultProbeInterval;
@@ -256,12 +271,30 @@ class OpenCodeNativeRuntime {
   static const int _logTailLines = 40;
   static const int _chmodChunk = 250;
 
+  /// v1.69.6 — sanity floor for the bundled image: the real bundle is
+  /// ~270 MB, so anything smaller is a truncated payload, not a rootfs.
+  /// Injectable so tests can install their tiny fake bundles.
+  static const int _defaultMinBundleBytes = 30 * 1024 * 1024;
+
+  /// v1.69.6 — the in-memory tier-3 decoder is for small tarballs only
+  /// (tests, tiny fallbacks); the real image would be materialized
+  /// several times over in the Dart heap and OOM-kill the app.
+  static const int _inMemoryExtractLimit = 64 * 1024 * 1024;
+
+  /// v1.69.6 — free-space floors: the bundled image unpacks to ~700 MB
+  /// and the tier-2 fallback transiently writes a second plain tar, so
+  /// 1.5 GB covers the worst case; the download path needs ~1 GB.
+  static const int _bundleSpaceFloor = 1536 * 1024 * 1024;
+  static const int _downloadSpaceFloor = 1024 * 1024 * 1024;
+
   late final OpenCodeNativeInfoReader _readNativeInfo;
   late final NativeProcessLauncher _launchProcess;
   late final OpenCodeServerProber _probeServer;
   late final RootfsTarballDownloader _downloadTarball;
   late final InstallDirFactory _installDirFactory;
   late final String Function() _passwordGenerator;
+  late final FreeSpaceReader _readFreeBytes;
+  late final int _minBundleBytes;
   late final http.Client? _injectedHttpClient;
   late final Duration _probeTimeout;
   late final Duration _probeInterval;
@@ -271,7 +304,12 @@ class OpenCodeNativeRuntime {
 
   OpenCodeNativeState _state = const OpenCodeNativeState();
   NativeProcessHandle? _process;
-  bool _busy = false;
+
+  /// The operation currently executing (install/start/stop/uninstall).
+  /// Sharing the future itself — instead of watching the state stream —
+  /// is what lets [ensureReady] wait out an in-flight install: the old
+  /// stream-tail hung forever when that install ended in `stopped`.
+  Future<void>? _inFlight;
   String? _password;
   bool _exitedEarly = false;
 
@@ -286,15 +324,26 @@ class OpenCodeNativeRuntime {
   /// works with zero changes.
   VoidCallback? onPasswordCreated;
 
+  /// True while an install/start/stop/uninstall is executing — the
+  /// Settings buttons disable on this, not only on the emitted phase
+  /// (the pre-emit window of install() is otherwise tappable).
+  bool get isBusy => _inFlight != null;
+
   /// Serializes actions; every public verb goes through this guard.
-  Future<T> _guarded<T>(Future<T> Function() body) async {
-    if (_busy) throw const OpenCodeNativeException('busy');
-    _busy = true;
-    try {
-      return await body();
-    } finally {
-      _busy = false;
-    }
+  /// Staying `async` matters: a sync `throw` would escape `expectLater`
+  /// and every caller that treats the returned Future as the failure
+  /// channel.
+  Future<void> _guarded(Future<void> Function() body) async {
+    if (_inFlight != null) throw const OpenCodeNativeException('busy');
+    final Future<void> run = Future<void>(() async {
+      try {
+        await body();
+      } finally {
+        _inFlight = null;
+      }
+    });
+    _inFlight = run;
+    return run;
   }
 
   void _emit(
@@ -351,25 +400,62 @@ class OpenCodeNativeRuntime {
   /// carries it: the install is a pure offline unpack (see
   /// [kRootfsBundledAsset]); the download flow below is the fallback
   /// for builds without the bundle.
-  Future<void> install() => _guarded<void>(() async {
+  Future<void> install() => _guarded(() async {
     if (await isInstalled) {
       _emit(OpenCodeNativePhase.stopped, message: 'already installed');
       return;
     }
     final Directory root = await _installRoot;
-    final Directory rootfs = await _rootfsDir;
     if (!await root.exists()) await root.create(recursive: true);
-    if (await rootfs.exists()) await rootfs.delete(recursive: true);
-    await rootfs.create(recursive: true);
 
-    final bool ok;
-    final File? bundled = await _bundledRootfsFile();
-    if (bundled != null) {
-      ok = await _installFromBundle(bundled, rootfs);
-    } else {
-      ok = await _installFromDownload(root, rootfs);
+    try {
+      // v1.69.6 — gate BEFORE any work: the bundled machine is arm64-only,
+      // and on a v7a/x86_64 install the old flow downloaded 33 MB just to
+      // fail at start() with a generic "proot not embedded" error.
+      final OpenCodeNativeInfo info = await _readNativeInfo();
+      if (!info.isArm64) {
+        _emit(
+          OpenCodeNativePhase.error,
+          message: 'OpenCode Native needs an arm64-v8a device — this device '
+              'cannot run the bundled Ubuntu machine',
+        );
+        throw const OpenCodeNativeException(
+          'OpenCode Native requires Android arm64 (arm64-v8a)',
+        );
+      }
+
+      final Directory rootfs = await _rootfsDir;
+      await _resetDir(rootfs);
+
+      final File? bundled = await _bundledRootfsFile();
+      await _ensureFreeSpace(
+        root.path,
+        bundled != null ? _bundleSpaceFloor : _downloadSpaceFloor,
+      );
+
+      final bool ok = bundled != null
+          ? await _installFromBundle(bundled, rootfs)
+          : await _installFromDownload(root, rootfs);
+      if (!ok) {
+        // No marker is written; drop the partial tree so the next attempt
+        // never inherits a half-unpacked rootfs.
+        try {
+          await _resetDir(rootfs);
+        } catch (_) {
+          // best effort
+        }
+        return; // the failing step already emitted the error state
+      }
+    } catch (e) {
+      // An unexpected throw (ProcessException from tar, a corrupt bundle
+      // detected by the sanity checks...) must land in `error` — the old
+      // code left the phase stuck in `installing` with only Uninstall
+      // offered by the Settings card.
+      if (_state.phase != OpenCodeNativePhase.error) {
+        _emit(OpenCodeNativePhase.error, message: 'install failed: $e');
+      }
+      rethrow;
     }
-    if (!ok) return; // the failing step already emitted the error state
 
     await (await _markerFile).writeAsString(
       DateTime.now().toIso8601String(),
@@ -390,7 +476,33 @@ class OpenCodeNativeRuntime {
     final String? libDir = info.nativeLibraryDir;
     if (libDir == null || libDir.isEmpty) return null;
     final File bundled = File('$libDir/$kRootfsBundledAsset');
-    return await bundled.exists() ? bundled : null;
+    if (!await bundled.exists()) return null;
+
+    // v1.69.6 — sanity BEFORE the unpack: a truncated or non-gzip bundle
+    // (poisoned CI cache, partial install) must fail here with a clear
+    // message instead of cascading into the OOM-prone fallback tiers.
+    final int length = await bundled.length();
+    if (length < _minBundleBytes) {
+      throw OpenCodeNativeException(
+        'bundled rootfs is truncated ($length bytes) — reinstall the APK',
+      );
+    }
+    final RandomAccessFile handle = await bundled.open();
+    try {
+      final Uint8List magic = await handle.read(2);
+      const int gzipMagic0 = 0x1f;
+      const int gzipMagic1 = 0x8b;
+      if (magic.length < 2 ||
+          magic[0] != gzipMagic0 ||
+          magic[1] != gzipMagic1) {
+        throw OpenCodeNativeException(
+          'bundled rootfs is not a gzip archive — reinstall the APK',
+        );
+      }
+    } finally {
+      await handle.close();
+    }
+    return bundled;
   }
 
   /// Unpacks the pre-provisioned bundle. Extraction tries the OS `tar`
@@ -403,31 +515,48 @@ class OpenCodeNativeRuntime {
     _emit(OpenCodeNativePhase.installing, message: 'extracting bundled rootfs');
     final List<String> executables = <String>[];
     // Tier 1: OS tar one-shot (the fast path on every modern platform).
+    // Every tier starts from an EMPTY rootfs: a half-extracted tree from a
+    // failed tier must never be layered over by the next attempt.
     try {
+      await _resetDir(rootfs);
       await _extractTarballOs(bundled, rootfs, gzip: true);
       return true;
     } catch (_) {
       // fall through to tier 2
     }
-    // Tier 2: streaming zlib decompress → plain tar → OS tar -xf. The
-    // plain-tar extraction works on tar builds that lack gzip support,
-    // and the dart:io zlib pass never holds the image in RAM.
-    final File plain = File('${(await _installRoot).path}/bundled-rootfs.tar');
+    // Tier 2: streaming gzip decompress → plain tar → OS tar -xf. The
+    // plain-tar extraction works on tar builds that lack gzip support
+    // (Android 7-8 ship no gunzip toy, so `tar -z` fails there), and the
+    // dart:io gzip pass never holds the image in RAM.
+    final File plain =
+        File('${(await _installRoot).path}/bundled-rootfs.tar');
     try {
+      await _resetDir(rootfs);
       await _gunzipTo(bundled, plain);
-      try {
-        await _extractTarballOs(plain, rootfs, gzip: false);
-        return true;
-      } finally {
-        await plain.delete().catchError((Object _) => File(''));
-      }
+      await _extractTarballOs(plain, rootfs, gzip: false);
+      return true;
     } catch (_) {
       // fall through to tier 3
+    } finally {
+      // The ~700 MB plain tar must die on EVERY exit path, including a
+      // gunzip that threw halfway (the old code leaked it forever).
+      await plain.delete().catchError((Object _) => File(''));
     }
-    // Tier 3: in-memory pure Dart (what the download path does) — small
-    // tarballs only, which is what tests and corrupted-file error paths
-    // realistically see.
+    // Tier 3: in-memory pure Dart (what the download path does). Guarded
+    // to small tarballs — the real ~700 MB image would be materialized
+    // several times over in the Dart heap and OOM-kill the app instead
+    // of failing cleanly; on such a bundle the error below is honest.
+    final int bundleBytes = await bundled.length();
+    if (bundleBytes > _inMemoryExtractLimit) {
+      _emit(
+        OpenCodeNativePhase.error,
+        message: 'extract failed: this device cannot unpack the bundled '
+            'rootfs ($bundleBytes bytes) — reinstall the APK',
+      );
+      return false;
+    }
     try {
+      await _resetDir(rootfs);
       await _extractTarball(bundled, rootfs, executables);
     } catch (e) {
       _emit(OpenCodeNativePhase.error, message: 'extract failed: $e');
@@ -443,37 +572,42 @@ class OpenCodeNativeRuntime {
   Future<bool> _installFromDownload(Directory root, Directory rootfs) async {
     _emit(OpenCodeNativePhase.installing, message: 'downloading', progress: 0);
     final File tarball = File('${root.path}/ubuntu-base.tar.gz');
-    final IOSink sink = tarball.openWrite();
     try {
-      await _downloadTarball(
-        Uri.parse(kRootfsUrl),
-        kRootfsSha256,
-        sink,
-        (double? p) => _emit(
-          OpenCodeNativePhase.installing,
-          message: 'downloading',
-          progress: p,
-        ),
-      );
-    } catch (e) {
-      await sink.close().catchError((Object _) {});
-      _emit(OpenCodeNativePhase.error, message: 'download failed: $e');
-      return false;
-    }
-    await sink.flush();
-    await sink.close();
+      final IOSink sink = tarball.openWrite();
+      try {
+        await _downloadTarball(
+          Uri.parse(kRootfsUrl),
+          kRootfsSha256,
+          sink,
+          (double? p) => _emit(
+            OpenCodeNativePhase.installing,
+            message: 'downloading',
+            progress: p,
+          ),
+        );
+      } catch (e) {
+        await sink.close().catchError((Object _) {});
+        _emit(OpenCodeNativePhase.error, message: 'download failed: $e');
+        return false;
+      }
+      await sink.flush();
+      await sink.close();
 
-    _emit(OpenCodeNativePhase.installing, message: 'extracting');
-    final List<String> executables = <String>[];
-    try {
-      await _extractTarball(tarball, rootfs, executables);
-    } catch (e) {
-      _emit(OpenCodeNativePhase.error, message: 'extract failed: $e');
-      return false;
+      _emit(OpenCodeNativePhase.installing, message: 'extracting');
+      final List<String> executables = <String>[];
+      try {
+        await _extractTarball(tarball, rootfs, executables);
+      } catch (e) {
+        _emit(OpenCodeNativePhase.error, message: 'extract failed: $e');
+        return false;
+      }
+      await _restoreExecBits(rootfs, executables);
+      return true;
+    } finally {
+      // v1.69.6 — the tarball dies on EVERY exit path (the old code kept
+      // ~33 MB of untrusted bytes forever after a SHA-256 mismatch).
+      await tarball.delete().catchError((Object _) => File(''));
     }
-    await tarball.delete().catchError((Object _) => File(''));
-    await _restoreExecBits(rootfs, executables);
-    return true;
   }
 
   /// OS-level tar extraction. [gzip] selects `-xzf` (compressed) or
@@ -484,27 +618,40 @@ class OpenCodeNativeRuntime {
     Directory target, {
     required bool gzip,
   }) async {
-    final ProcessResult result = await Process.run('tar', <String>[
-      gzip ? '-xzf' : '-xf',
-      tarball.path,
-      '-C',
-      target.path,
-    ]);
-    if (result.exitCode != 0) {
+    // Prefer the absolute toybox path: an OEM that trims PATH for app
+    // processes would otherwise turn both tiers into silent no-ops.
+    ProcessResult? result;
+    for (final String bin in <String>['/system/bin/tar', 'tar']) {
+      try {
+        result = await Process.run(bin, <String>[
+          gzip ? '-xzf' : '-xf',
+          tarball.path,
+          '-C',
+          target.path,
+        ]);
+        break;
+      } on ProcessException {
+        continue;
+      }
+    }
+    if (result == null || result.exitCode != 0) {
       throw OpenCodeNativeException(
-        'tar exited ${result.exitCode}: ${result.stderr}',
+        'tar exited ${result?.exitCode}: ${result?.stderr}',
       );
     }
   }
 
-  /// Streams the gzip members of [gz] into [out] with dart:io's zlib
+  /// Streams the gzip members of [gz] into [out] with dart:io's gzip
   /// decoder — RAM-flat (no image-sized byte list), no external binary.
+  /// v1.69.6 fix: this used `zlib.decoder`, the RFC1950 codec, which
+  /// rejects the bundle's RFC1952 gzip header — tier 2 could NEVER work
+  /// and every install fell through to the OOM-prone in-memory tier.
   Future<void> _gunzipTo(File gz, File out) async {
     final IOSink sink = out.openWrite();
     try {
       // pipe() closes the sink on success; the guarded close in the
       // finally covers the error path (IOSink.close is idempotent).
-      await gz.openRead().transform(zlib.decoder).pipe(sink);
+      await gz.openRead().transform(gzip.decoder).pipe(sink);
     } finally {
       await sink.close().catchError((Object _) {});
     }
@@ -587,9 +734,13 @@ class OpenCodeNativeRuntime {
     for (int i = 0; i < paths.length; i += _chmodChunk) {
       final List<String> slice = paths.skip(i).take(_chmodChunk).toList();
       try {
-        await Process.run('chmod', <String>['a+x', ...slice]);
+        await Process.run('/system/bin/chmod', <String>['a+x', ...slice]);
       } catch (_) {
-        // Non-fatal: the loader path tolerates missing bits.
+        try {
+          await Process.run('chmod', <String>['a+x', ...slice]);
+        } catch (_) {
+          // Non-fatal: the loader path tolerates missing bits.
+        }
       }
     }
   }
@@ -600,7 +751,21 @@ class OpenCodeNativeRuntime {
 
   /// Boots proot and waits for `opencode serve` to answer on the
   /// loopback port. Idempotent: a running server returns immediately.
-  Future<void> start() => _guarded<void>(() async {
+  Future<void> start() => _guarded(() async {
+    try {
+      await _startInternal();
+    } catch (e) {
+      // v1.69.6 — a launch failure (ProcessException: exec format, missing
+      // loader, permission) must land in `error`; the old code left the
+      // phase stuck in `starting` with only Uninstall offered by Settings.
+      if (_state.phase != OpenCodeNativePhase.error) {
+        _emit(OpenCodeNativePhase.error, message: 'start failed: $e');
+      }
+      rethrow;
+    }
+  });
+
+  Future<void> _startInternal() async {
     if (_state.isRunning) return;
     if (!await isInstalled) {
       throw const OpenCodeNativeException(
@@ -633,7 +798,12 @@ class OpenCodeNativeRuntime {
 
     final Directory rootfs = await _rootfsDir;
     final Directory installRoot = await _installRoot;
-    _emit(OpenCodeNativePhase.starting, message: 'booting proot');
+    // A fresh boot must not inherit the previous attempt's log tail.
+    _emit(
+      OpenCodeNativePhase.starting,
+      message: 'booting proot',
+      logTail: '',
+    );
 
     // resolv.conf: proot shares the host NETWORK but the guest resolver
     // reads the guest file — write the DNS servers Android reported
@@ -663,6 +833,11 @@ class OpenCodeNativeRuntime {
     };
 
     _exitedEarly = false;
+    // A previous proot may have died without --kill-on-exit firing (a
+    // SIGKILLed proot auto-detaches its tracees); its orphaned
+    // `opencode serve` keeps the port and makes this boot look ready
+    // while answering from a dead tree. Sweep leftovers first.
+    await _killOrphanGuests();
     final NativeProcessHandle process = await _launchProcess(proot, <String>[
       '--kill-on-exit',
       '--link2symlink',
@@ -684,7 +859,7 @@ class OpenCodeNativeRuntime {
     _emit(OpenCodeNativePhase.starting, message: 'waiting for serve');
     final bool ready = await _waitUntilReady(pw);
     if (!ready) {
-      await _stopInternal();
+      await _stopInternal(emitState: false);
       _emit(
         OpenCodeNativePhase.error,
         message: _exitedEarly
@@ -697,7 +872,7 @@ class OpenCodeNativeRuntime {
       );
     }
     _emit(OpenCodeNativePhase.running, message: '127.0.0.1:$kServePort');
-  });
+  }
 
   /// Idempotent boot script: provision once, then exec serve.
   Future<void> _writeBootScript(Directory rootfs) async {
@@ -790,6 +965,9 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
     final List<String> lines = <String>[];
     process.out.listen(
       (List<int> data) {
+        // v1.69.6 — a stale monitor (from a failed boot that was replaced
+        // by a newer start()) must not poison the new boot's logs/state.
+        if (!identical(_process, process)) return;
         lines.addAll(utf8.decode(data, allowMalformed: true).split('\n'));
         if (lines.length > _logTailLines) {
           lines.removeRange(0, lines.length - _logTailLines);
@@ -815,6 +993,8 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
     );
     unawaited(
       process.exitCode.then((int code) {
+        // Superseded by a newer boot, or stopped deliberately: stay silent.
+        if (!identical(_process, process)) return;
         if (_state.phase == OpenCodeNativePhase.starting) {
           _exitedEarly = true;
         } else if (_state.phase == OpenCodeNativePhase.running) {
@@ -851,9 +1031,11 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
 
   /// Kills the proot process tree. `--kill-on-exit` makes proot take its
   /// traced children down with it; the guest serve dies with the root.
-  Future<void> stop() => _guarded<void>(_stopInternal);
+  Future<void> stop() => _guarded(_stopInternal);
 
-  Future<void> _stopInternal() async {
+  /// [emitState] false lets a failed start() emit its `error` state itself
+  /// without the intermediate `stopped` flicker (v1.69.6).
+  Future<void> _stopInternal({bool emitState = true}) async {
     final NativeProcessHandle? process = _process;
     _process = null;
     if (process != null) {
@@ -862,7 +1044,14 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
       } catch (_) {
         // already gone
       }
+      // `--kill-on-exit` only fires when PROOT observes its first tracee
+      // exiting; a direct SIGKILL of proot itself auto-detaches the
+      // tracees and leaves `opencode serve` running (still holding the
+      // port). Sweep leftovers by cmdline — devices without toybox pkill
+      // simply skip the sweep.
+      await _killOrphanGuests();
     }
+    if (!emitState) return;
     if (await isInstalled) {
       _emit(OpenCodeNativePhase.stopped, message: 'stopped');
     } else {
@@ -872,7 +1061,7 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
 
   /// Removes the whole embedded environment (rootfs + password +
   /// markers).
-  Future<void> uninstall() => _guarded<void>(() async {
+  Future<void> uninstall() => _guarded(() async {
     await _stopInternal();
     final Directory root = await _installRoot;
     if (await root.exists()) {
@@ -888,25 +1077,19 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
   /// chat surfaces as the answer's error text.
   Future<void> ensureReady() async {
     if (_state.isRunning) return;
-    if (_busy) {
-      // An install/start is already in flight — follow it to its end.
-      await for (final OpenCodeNativeState s in states) {
-        if (s.phase == OpenCodeNativePhase.running) return;
-        if (s.phase == OpenCodeNativePhase.error) {
-          throw OpenCodeNativeException(
-            'OpenCode Native failed to start: ${s.message}',
-          );
-        }
-        if (s.phase == OpenCodeNativePhase.notInstalled) break;
+    // v1.69.6 — AWAIT the in-flight operation instead of tailing the
+    // state stream: the stream-wait could hang forever when the running
+    // operation ended in `stopped` (both install() and stop() do) because
+    // no further event ever arrives. Sharing the future also collapses
+    // concurrent first messages into one install instead of 'busy' errors.
+    final Future<void>? pending = _inFlight;
+    if (pending != null) {
+      try {
+        await pending;
+      } on OpenCodeNativeException {
+        // the failed operation already surfaced its error state
       }
       if (_state.isRunning) return;
-      if (!await isInstalled) {
-        throw const OpenCodeNativeException(
-          'OpenCode Native is not installed — open Settings → OpenCode '
-          'Native and press Install first',
-        );
-      }
-      return;
     }
     if (!await isInstalled) {
       // v1.69.0 — the bundled rootfs makes a first-touch install cheap
@@ -957,6 +1140,7 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
                   ?.map((Object? e) => e.toString())
                   .toList() ??
               const <String>[],
+          isArm64: raw['isArm64'] is bool ? raw['isArm64'] as bool : true,
         );
       }
     } on PlatformException {
@@ -1031,6 +1215,67 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
     }
   }
 
+  /// Recreates [dir] empty. Every extraction tier starts from a clean
+  /// tree and a failed install leaves nothing behind (v1.69.6).
+  Future<void> _resetDir(Directory dir) async {
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await dir.create(recursive: true);
+  }
+
+  /// v1.69.6 — refuses an unpack the device cannot hold. A channel that
+  /// cannot answer (older APKs, unit tests) skips the gate instead of
+  /// failing a healthy install.
+  Future<void> _ensureFreeSpace(String path, int floorBytes) async {
+    final int? free = await _readFreeBytes(path);
+    if (free == null || free >= floorBytes) return;
+    const double gb = 1024 * 1024 * 1024;
+    _emit(
+      OpenCodeNativePhase.error,
+      message: 'not enough free space: need at least '
+          '${(floorBytes / gb).toStringAsFixed(1)} GB, have '
+          '${(free / gb).toStringAsFixed(1)} GB free',
+    );
+    throw const OpenCodeNativeException(
+      'not enough free space for the Ubuntu rootfs',
+    );
+  }
+
+  /// Best-effort sweep of guest processes that outlived their proot
+  /// parent (v1.69.6): a SIGKILLed proot auto-detaches its tracees, so
+  /// `opencode serve` can keep running and hold the serve port. toybox
+  /// pkill matches /proc cmdlines; devices without it skip the sweep.
+  Future<void> _killOrphanGuests() async {
+    if (!Platform.isAndroid) return;
+    const List<List<String>> sweeps = <List<String>>[
+      <String>['-f', 'opencode serve --port $kServePort'],
+      <String>['-f', kProotBinary],
+    ];
+    for (final List<String> args in sweeps) {
+      try {
+        await Process.run('/system/bin/pkill', args);
+      } catch (_) {
+        // no pkill on this build — nothing to sweep
+      }
+    }
+  }
+
+  static Future<int?> _channelFreeSpaceReader(String path) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final Object? raw = await const MethodChannel('zagents/native')
+          .invokeMethod('getDiskInfo', <String, Object?>{'path': path});
+      if (raw is Map) {
+        final Object? free = raw['freeBytes'];
+        return free is num ? free.toInt() : null;
+      }
+    } on PlatformException {
+      // no disk facts — the caller skips the space gate
+    } on MissingPluginException {
+      // unit tests, hot restart
+    }
+    return null;
+  }
+
   static Future<Directory> _documentsInstallDir() async {
     final Directory base = await getApplicationDocumentsDirectory();
     final Directory dir = Directory('${base.path}/opencode-native');
@@ -1059,9 +1304,12 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
     final bool ownsClient = _injectedHttpClient == null;
     final http.Client client = _injectedHttpClient ?? http.Client();
     try {
-      final http.StreamedResponse response = await client.send(
-        http.Request('GET', url),
-      );
+      // v1.69.6 — a stalled connection used to hang the install forever
+      // with a frozen percentage; both the connect and the body are now
+      // bounded.
+      final http.StreamedResponse response = await client
+          .send(http.Request('GET', url))
+          .timeout(const Duration(minutes: 2));
       if (response.statusCode != HttpStatus.ok) {
         throw OpenCodeNativeException(
           'HTTP ${response.statusCode} for rootfs download',
@@ -1073,7 +1321,8 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
       final ByteConversionSink shaSink = sha256.startChunkedConversion(
         digestSink,
       );
-      await for (final List<int> chunk in response.stream) {
+      await for (final List<int> chunk
+          in response.stream.timeout(const Duration(minutes: 2))) {
         sink.add(chunk);
         shaSink.add(chunk);
         received += chunk.length;

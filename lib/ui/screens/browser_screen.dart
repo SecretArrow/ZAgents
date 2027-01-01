@@ -78,6 +78,13 @@ class _LiveBrowserScreenState extends ConsumerState<LiveBrowserScreen> {
   /// mount exactly like di.dart wires the headless engines.
   UserAgentRecord? _ua;
 
+  /// Re-entrancy guard for the pop path. `detach` awaits (WebView capture
+  /// + file write), so a second back-press during that await used to
+  /// re-enter `_close` and fire a SECOND pop — which removed the
+  /// HomeShell root route and left a blank app. Set on entry, never reset
+  /// (the screen is going away either way).
+  bool _closing = false;
+
   @override
   void initState() {
     super.initState();
@@ -482,8 +489,19 @@ class _LiveBrowserScreenState extends ConsumerState<LiveBrowserScreen> {
   /// alive) and only then pop the route. A second invocation is a no-op —
   /// the service flips to detached synchronously.
   Future<void> _close() async {
+    if (_closing) return;
+    _closing = true;
     await ref.read(liveBrowserProvider.notifier).detach(_currentUrl);
     if (!mounted) return;
+    // Pop EXACTLY once. The _closing guard already stops a re-entered
+    // close (double back-press during the detach await); the isCurrent
+    // check stops the one residual double-pop — a stale callback firing
+    // while the route is already mid-pop, whose second pop() would tear
+    // the HomeShell root route off the stack. maybePop() is NOT usable
+    // here: it refuses the root route, which is exactly how test
+    // harnesses and some embedders mount this screen.
+    final ModalRoute<dynamic>? route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
     Navigator.of(context).pop();
   }
 }

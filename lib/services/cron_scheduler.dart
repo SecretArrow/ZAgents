@@ -385,6 +385,21 @@ class CronJobsController extends Notifier<CronState> {
     );
   }
 
+  /// Scheduler hook: persists the advanced next occurrence BEFORE the
+  /// action is dispatched — the "slot reservation" that takes a running
+  /// job out of the due set (see CronSchedulerService._fire). No history
+  /// row is written here; the run itself is recorded by [recordRun].
+  Future<void> reserveNextRun(CronJob updated) async {
+    await _persist(
+      state.copyWith(
+        jobs: <CronJob>[
+          for (final CronJob j in state.jobs)
+            if (j.id == updated.id) updated else j,
+        ],
+      ),
+    );
+  }
+
   /// Boot recovery (see [CronSchedulerCore.rescheduleMissed]).
   Future<void> rescheduleMissed() async {
     final CronState? next = const CronSchedulerCore().rescheduleMissed(
@@ -470,6 +485,16 @@ class CronControlLogic {
       spec['action']?.toString(),
     );
     final String prompt = spec['prompt']?.toString().trim() ?? '';
+    // v1.67.0 — chat/agent actions are useless without a prompt: every
+    // fire would fail with "empty prompt". Refuse at create time with the
+    // same error-map shape the other refusals use.
+    if ((action == CronActionKind.chat || action == CronActionKind.agent) &&
+        prompt.isEmpty) {
+      return const <String, dynamic>{
+        'ok': false,
+        'error': 'prompt is required for chat/agent actions',
+      };
+    }
     // Chat-action target resolution (session separation): explicit string
     // wins ("" = new chat per fire); omitted = the CALLING chat; a
     // session-less caller degrades to a new chat per fire.
@@ -643,6 +668,12 @@ class CronSchedulerService {
 
   Timer? _timer;
 
+  /// Re-entrancy guard for [tick]: a slow dispatch (agent/chat/telegram)
+  /// must not let the next periodic callback start a second, overlapping
+  /// pass on top of it. Together with the pre-dispatch slot reservation in
+  /// [_fire] this makes duplicate fires impossible while an action runs.
+  bool _ticking = false;
+
   /// Whether the periodic tick is currently running (test/debug).
   bool get isRunning => _timer != null;
 
@@ -664,25 +695,31 @@ class CronSchedulerService {
   /// save/toggle/disable during an earlier dispatch of the same pass
   /// cannot fire a job that was just removed or paused.
   Future<void> tick() async {
-    final DateTime now = _now();
-    final List<CronJob> due = _core.dueJobs(readState(), now);
-    for (final CronJob job in due) {
-      final CronState fresh = readState();
-      CronJob? current;
-      for (final CronJob j in fresh.jobs) {
-        if (j.id == job.id) {
-          current = j;
-          break;
+    if (_ticking) return; // one pass at a time — see [_ticking].
+    _ticking = true;
+    try {
+      final DateTime now = _now();
+      final List<CronJob> due = _core.dueJobs(readState(), now);
+      for (final CronJob job in due) {
+        final CronState fresh = readState();
+        CronJob? current;
+        for (final CronJob j in fresh.jobs) {
+          if (j.id == job.id) {
+            current = j;
+            break;
+          }
         }
+        if (current == null ||
+            !current.enabled ||
+            !fresh.enabled ||
+            current.nextRunAtMs == null ||
+            current.nextRunAtMs! > now.millisecondsSinceEpoch) {
+          continue;
+        }
+        await _fire(current, now);
       }
-      if (current == null ||
-          !current.enabled ||
-          !fresh.enabled ||
-          current.nextRunAtMs == null ||
-          current.nextRunAtMs! > now.millisecondsSinceEpoch) {
-        continue;
-      }
-      await _fire(current, now);
+    } finally {
+      _ticking = false;
     }
   }
 
@@ -693,6 +730,24 @@ class CronSchedulerService {
   Future<CronDispatchResult> runNow(CronJob job) => _fire(job, _now());
 
   Future<CronDispatchResult> _fire(CronJob job, DateTime now) async {
+    CronJob stamped = job;
+    if (job.id.isNotEmpty) {
+      // Advance the schedule only for real (persisted) jobs — "run now"
+      // probes keep their pending next occurrence. One-shot expressions
+      // (no next occurrence) pin nextRunAt = null here exactly as before.
+      try {
+        final DateTime? next = CronExpression.parse(job.expression)
+            .nextAfter(now);
+        stamped = stamped.copyWith(nextRunAtMs: next?.millisecondsSinceEpoch);
+      } on CronFormatException {
+        stamped = stamped.copyWith(nextRunAtMs: null);
+      }
+      // Reserve the slot BEFORE dispatching: once the advanced nextRunAt
+      // is persisted the job is no longer due, so the 15 s tick cannot
+      // dispatch a second copy while a slow action (agent/chat/telegram)
+      // is still running (duplicate notifications/messages/API spend).
+      await controller.reserveNextRun(stamped);
+    }
     CronDispatchResult result;
     try {
       result = await dispatcher.dispatch(job);
@@ -704,23 +759,16 @@ class CronSchedulerService {
         detail: 'dispatcher error: $error',
       );
     }
-    CronJob stamped = job.copyWith(
-      lastRunAtMs: now.millisecondsSinceEpoch,
-      lastResultOk: result.ok,
-      lastResult: result.detail,
+    await controller.recordRun(
+      stamped.copyWith(
+        lastRunAtMs: now.millisecondsSinceEpoch,
+        lastResultOk: result.ok,
+        lastResult: result.detail,
+      ),
+      now,
+      result.ok,
+      result.detail,
     );
-    if (job.id.isNotEmpty) {
-      // Advance the schedule only for real (persisted) jobs — "run now"
-      // probes keep their pending next occurrence.
-      try {
-        final DateTime? next = CronExpression.parse(job.expression)
-            .nextAfter(now);
-        stamped = stamped.copyWith(nextRunAtMs: next?.millisecondsSinceEpoch);
-      } on CronFormatException {
-        stamped = stamped.copyWith(nextRunAtMs: null);
-      }
-    }
-    await controller.recordRun(stamped, now, result.ok, result.detail);
     return result;
   }
 }

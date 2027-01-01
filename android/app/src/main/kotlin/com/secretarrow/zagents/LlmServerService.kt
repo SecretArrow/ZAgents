@@ -403,6 +403,15 @@ class LlmServerService : Service() {
         }
         stopSelf()
     }
+
+    /// v1.69.6 — Android 15+ caps dataSync foreground services at 6 h per
+    /// rolling 24 h and then calls onTimeout; without this override the
+    /// system CRASHES the app (taking the Dart loop and the proot tree
+    /// down with it). Shut the server down gracefully instead — the user
+    /// can restart it from Local AI settings.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        shutdown()
+    }
 }
 
 /**

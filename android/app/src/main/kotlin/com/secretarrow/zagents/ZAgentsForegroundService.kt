@@ -268,7 +268,18 @@ class ZAgentsForegroundService : Service() {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
+        // Re-arm, never a no-op: while the lock is held the old code
+        // returned early, so the original 2 h timeout eventually released
+        // it and Doze could suspend the Dart cron timer overnight. Release
+        // and re-acquire instead so every claimed re-arm (progress updates,
+        // standby refreshes) genuinely reschedules the releaser; the lock
+        // is non-reference-counted, so the pair always stays balanced.
+        if (wakeLock?.isHeld == true) {
+            try {
+                wakeLock?.release()
+            } catch (_: Exception) {
+            }
+        }
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG).apply {
             setReferenceCounted(false)
@@ -297,5 +308,15 @@ class ZAgentsForegroundService : Service() {
             stopForeground(true)
         }
         stopSelf()
+    }
+
+    /// v1.69.6 — Android 15+ caps dataSync foreground services at 6 h per
+    /// rolling 24 h and then calls onTimeout; without this override the
+    /// system CRASHES the whole app process (Dart agent loop, cron
+    /// scheduler and the proot guest included). Stop gracefully instead —
+    /// the Dart side restarts the service on the next run/standby toggle.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        cancelAllSessionNotifications()
+        stopForegroundService()
     }
 }

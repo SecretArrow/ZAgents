@@ -150,29 +150,45 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
         final AppSettings settings = ref.read(settingsProvider);
         // The active provider's engine picks the catalog transport
         // (OpenCode Serve lists its models from its own API).
-        _catalogFuture = ref
-            .read(modelCatalogProvider)
-            .fetchModels(
-              baseUrl: settings.baseUrl,
-              apiKey: settings.apiKey,
-              engine: settings.engine,
-            )
-            .then<List<RemoteModel>>(
-              (List<RemoteModel> models) {
-                _persistCache(models);
-                return models;
-              },
-              onError: (Object e) {
-                if (mounted) {
-                  setState(() => _errorMessage = e.toString());
-                }
-                return const <RemoteModel>[];
-              },
-            );
+        _catalogFuture = _fetchCatalog(settings);
       } else {
         _catalogFuture = null;
       }
     });
+  }
+
+  /// v1.69.6 — the OpenCode Native catalog lives on the embedded server,
+  /// which is down after a fresh install or a device reboot. Chat paths
+  /// auto-boot it via ensureReady(); the picker must do the same or it
+  /// shows a catalog error the user cannot fix from here. Boot failures
+  /// fall through so fetchModels surfaces the transport error instead.
+  Future<List<RemoteModel>> _fetchCatalog(AppSettings settings) async {
+    if (settings.engine == LlmEngine.opencodeNative) {
+      try {
+        await ref.read(opencodeNativeRuntimeProvider).ensureReady();
+      } catch (_) {
+        // fall through — the fetch below reports the failure
+      }
+    }
+    return ref
+        .read(modelCatalogProvider)
+        .fetchModels(
+          baseUrl: settings.baseUrl,
+          apiKey: settings.apiKey,
+          engine: settings.engine,
+        )
+        .then<List<RemoteModel>>(
+          (List<RemoteModel> models) {
+            _persistCache(models);
+            return models;
+          },
+          onError: (Object e) {
+            if (mounted) {
+              setState(() => _errorMessage = e.toString());
+            }
+            return const <RemoteModel>[];
+          },
+        );
   }
 
   void _select(String model) {

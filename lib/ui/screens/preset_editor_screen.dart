@@ -311,6 +311,11 @@ class _PresetEditorScreenState extends ConsumerState<PresetEditorScreen> {
         baseUrl: fallback.baseUrl,
         apiKey: fallback.apiKey,
         model: fallback.model,
+        // Same fix as ProvidersScreen._activate (v1.49.5): the fallback
+        // must carry the preset's engine, or deleting e.g. the active
+        // OpenCode Native preset leaves llmClientProvider on the wrong
+        // transport.
+        engine: fallback.engine,
         presets: remaining.isEmpty ? <ProviderPreset>[fallback] : remaining,
       );
     } else {

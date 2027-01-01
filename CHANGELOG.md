@@ -4,6 +4,82 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.69.6 — the autofix pass: the post-install runtime, every feature audited
+
+v1.69.5 proved the bundled Ubuntu machine ships intact inside the APK;
+this release fixes what happens AFTER install. A five-agent audit of
+the whole app surfaced 39 defects; all crash-class and functional ones
+are fixed here, verified by the full 1904-test suite.
+
+OpenCode Native runtime:
+
+* `ensureReady()` now awaits the in-flight operation instead of tailing
+  the state stream — the old wait hung FOREVER when an install or stop
+  ended in `stopped` (no further event ever arrives), and two
+  concurrent first messages produced raw 'busy' errors instead of one
+  shared install.
+* `install()`/`start()` catch unexpected throws and land in `error`: a
+  ProcessException (exec format, missing loader) used to leave the
+  phase stuck in `starting` with only Uninstall offered by Settings.
+* Tier-2 gunzip fixed — `zlib.decoder` is the RFC1950 codec and can
+  never read the bundle's RFC1952 gzip header, so tier 2 ALWAYS failed
+  and real installs fell through to the OOM-prone in-memory tier.
+* Every extraction tier starts from an EMPTY rootfs and a failed
+  install wipes its partial tree — no Frankenstein rootfs after a bad
+  tier, and the tier-2 plain tar is deleted on every exit path.
+* Bundle sanity gate before unpack (>= 30 MB + gzip magic): a truncated
+  cache payload now fails with a clear message instead of cascading
+  into tier 3.
+* New `getDiskInfo` channel + free-space gate (1.5 GB bundled / 1 GB
+  download floor) and `getRuntimeInfo.isArm64` + ABI gate — a
+  an armeabi-v7a/x86_64 install now refuses BEFORE downloading 33 MB it
+  cannot execute.
+* Tier 3 refuses images > 64 MB with a clean error instead of
+  OOM-killing the app on the real 700 MB image.
+* Stale process monitors cannot poison a fresh boot (identity checks);
+  a failed start no longer flickers `stopped` before `error`; a fresh
+  boot starts with a clean log tail; orphaned `opencode serve`/proot
+  processes (a SIGKILLed proot auto-detaches its tracees) are swept by
+  name before every boot and after every stop.
+* `/system/bin/tar` and `/system/bin/chmod` preferred over PATH lookup;
+  the rootfs download gains connect and stream timeouts; the download
+  tarball is deleted on failure too.
+* The model picker auto-boots the native server before fetching its
+  catalog (no more catalog error after a reboot); the Settings card
+  disables actions on the new `runtime.isBusy`.
+
+Voice call: hang-up during 'connecting' can no longer re-open the mic
+or resurrect the panel (start/end epoch guards); a failed turn no
+longer resurrects an ended call; the STT service re-claims the plugin's
+static status/error callbacks at every listen (the 'call listens only
+once' root cause); a Dart-side silence watchdog enforces the threshold
+even when the platform ignores `pauseFor`.
+
+Cron + background: a running job reserves its next slot BEFORE dispatch
+— long agent runs no longer re-fire every 15 s (duplicate chats,
+notifications, API spend); `tick()` is single-flight; `cron_create`
+validates `prompt` for chat/agent actions; standby upgrades the live
+foreground service to specialUse even mid-run (Android 15 6 h dataSync
+cap); the wake-lock re-arm genuinely re-arms (release + re-acquire);
+both foreground services override `onTimeout` so an expired dataSync
+quota stops gracefully instead of crashing the whole app on Android 15+.
+
+Live browser + providers + modules: double back/close can no longer pop
+the HomeShell root route (the blank-app bug); deleting the active
+provider carries `engine` to the fallback preset; stopping llama-server
+during 'starting' no longer reports 'failed' after 90 s;
+`ModuleRuntime.run` no longer leaks its context token on early returns.
+
+Android: ACCESS_NETWORK_STATE declared explicitly (the guest DNS feed
+relied on a plugin's merged manifest); `getRuntimeInfo` gains
+`isArm64`; new `getDiskInfo` returns StatFs free/total bytes.
+
+CI: the rootfs inject gate is order-independent (top-level membership
+check instead of the positional second line — the v1.69.5 failure
+class); curl retries on the proot fetch; `apt-get update` before the
+apksigner install. The rootfs cache key is untouched, so this release
+reuses the 258 MB bundle instead of cold-rebuilding it.
+
 ## v1.69.5 — the release-gate fix: the bundle listing must not SIGPIPE tar
 
 The v1.69.4 run PROVISIONED the bundled rootfs end to end under qemu —

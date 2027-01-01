@@ -490,6 +490,10 @@ class LlmServerController extends Notifier<LlmServerState> {
 
     final Stopwatch watch = Stopwatch()..start();
     while (watch.elapsed < startTimeout) {
+      // stop() may land while this loop is awaiting (health probe / poll
+      // delay): bail out instead of reporting the user's stop as a crash
+      // or burning the rest of the timeout.
+      if (state.status != LlmServerStatus.starting) return false;
       // A native crash fails fast instead of burning the timeout.
       final Map<String, dynamic> run = await _isRunning();
       if (run['running'] != true) {

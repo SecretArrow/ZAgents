@@ -308,94 +308,102 @@ class ModuleRuntime implements ModuleBridge {
     )..onChatEmit = onChatEmit;
     _contexts[token] = context;
 
-    // Resolve FIRST so an uninstalled/removed module degrades into a
-    // clean error instead of a raw file-not-found exception.
-    final String? moduleDir = await resolveModulePath(module.name);
-    if (moduleDir == null) {
-      return ModuleRunResult(
-        output: '',
-        error: 'Module "${module.name}" is not installed',
-      );
-    }
-    final String entrySource;
+    // The context must be removed on EVERY exit: the early returns below
+    // (module missing / entry unreadable) used to bypass the execution
+    // block's `finally`, leaving a phantom run that terminate() /
+    // terminateSession() kept reporting as active.
     try {
-      entrySource = await File(module.entryPath).readAsString();
-    } catch (e) {
-      return ModuleRunResult(
-        output: '',
-        error:
-            'Cannot read module entry "${module.manifest.entry}": '
-            '${e is FormatException ? 'the file is not valid UTF-8 — save it as UTF-8 and reinstall the module' : e}',
+      // Resolve FIRST so an uninstalled/removed module degrades into a
+      // clean error instead of a raw file-not-found exception.
+      final String? moduleDir = await resolveModulePath(module.name);
+      if (moduleDir == null) {
+        return ModuleRunResult(
+          output: '',
+          error: 'Module "${module.name}" is not installed',
+        );
+      }
+      final String entrySource;
+      try {
+        entrySource = await File(module.entryPath).readAsString();
+      } catch (e) {
+        return ModuleRunResult(
+          output: '',
+          error:
+              'Cannot read module entry "${module.manifest.entry}": '
+              '${e is FormatException ? 'the file is not valid UTF-8 — save it as UTF-8 and reinstall the module' : e}',
+        );
+      }
+      final Directory instance = await instanceDirFor(sessionId, module.name);
+      final Directory stateDir = Directory(
+        '${instance.path}${Platform.pathSeparator}state',
       );
-    }
-    final Directory instance = await instanceDirFor(sessionId, module.name);
-    final Directory stateDir = Directory(
-      '${instance.path}${Platform.pathSeparator}state',
-    );
-    if (!stateDir.existsSync()) stateDir.createSync(recursive: true);
-    final String npmRoot = await resolveNpmModulesRoot();
-    // Setup-form values submitted for THIS chat (host-owned cooperative
-    // key) — exposed as `zagents.info.setup` so modules can consume the
-    // collected input without touching storage themselves.
-    final Map<String, dynamic> storedSetup = await readStoredSetup(
-      sessionId,
-      module.name,
-    );
+      if (!stateDir.existsSync()) stateDir.createSync(recursive: true);
+      final String npmRoot = await resolveNpmModulesRoot();
+      // Setup-form values submitted for THIS chat (host-owned cooperative
+      // key) — exposed as `zagents.info.setup` so modules can consume the
+      // collected input without touching storage themselves.
+      final Map<String, dynamic> storedSetup = await readStoredSetup(
+        sessionId,
+        module.name,
+      );
 
-    String output = '';
-    String? error;
-    String? result;
-    try {
-      final JsRunResult run = await js.runModule(
-        ModuleInvocation(
-          entrySource: entrySource,
-          moduleRoots: <String>[moduleDir, if (npmRoot.isNotEmpty) npmRoot],
-          workingDir: stateDir.path,
-          permissions: context.permissions,
-          info: <String, dynamic>{
-            'name': module.name,
-            'version': module.manifest.version,
-            'title': module.manifest.title,
-            'sessionId': sessionId,
-            'entry': module.manifest.entry,
-            // Per-chat setup-form values (empty when not set up yet).
-            'setup': storedSetup,
-            // Settings → User Agent integration: modules read the identity
-            // they present (same string the transport sends via zagents.http).
-            if (resolveUserAgent?.call() case final String ua
-                when ua.isNotEmpty)
-              'userAgent': ua,
-            if (activationPrompt != null && activationPrompt.isNotEmpty)
-              'prompt': activationPrompt,
-          },
-          allowedHosts: module.manifest.allowedHosts,
-          bridge: this,
-          sdkSource: await resolveSdkSource(),
-          timeout: module.manifest.timeout,
-          contextToken: token,
-        ),
-      );
-      // Console lines captured through the bridge + whatever the runtime
-      // itself captured (core console.log frames).
-      final List<String> outputParts = <String>[
-        ...context.consoleLines,
-        if (run.output.trim().isNotEmpty) run.output,
-      ];
-      output = _capOutput(outputParts.join('\n'));
-      error = run.error;
-      result = run.result;
+      String output = '';
+      String? error;
+      String? result;
+      try {
+        final JsRunResult run = await js.runModule(
+          ModuleInvocation(
+            entrySource: entrySource,
+            moduleRoots: <String>[moduleDir, if (npmRoot.isNotEmpty) npmRoot],
+            workingDir: stateDir.path,
+            permissions: context.permissions,
+            info: <String, dynamic>{
+              'name': module.name,
+              'version': module.manifest.version,
+              'title': module.manifest.title,
+              'sessionId': sessionId,
+              'entry': module.manifest.entry,
+              // Per-chat setup-form values (empty when not set up yet).
+              'setup': storedSetup,
+              // Settings → User Agent integration: modules read the identity
+              // they present (same string the transport sends via zagents.http).
+              if (resolveUserAgent?.call() case final String ua
+                  when ua.isNotEmpty)
+                'userAgent': ua,
+              if (activationPrompt != null && activationPrompt.isNotEmpty)
+                'prompt': activationPrompt,
+            },
+            allowedHosts: module.manifest.allowedHosts,
+            bridge: this,
+            sdkSource: await resolveSdkSource(),
+            timeout: module.manifest.timeout,
+            contextToken: token,
+          ),
+        );
+        // Console lines captured through the bridge + whatever the runtime
+        // itself captured (core console.log frames).
+        final List<String> outputParts = <String>[
+          ...context.consoleLines,
+          if (run.output.trim().isNotEmpty) run.output,
+        ];
+        output = _capOutput(outputParts.join('\n'));
+        error = run.error;
+        result = run.result;
+      } finally {
+        _contexts.remove(token);
+      }
+
+      if (context.cancelled) {
+        return ModuleRunResult(
+          output: '',
+          terminated: true,
+          error: 'Module terminated by user',
+        );
+      }
+      return ModuleRunResult(output: output, error: error, result: result);
     } finally {
       _contexts.remove(token);
     }
-
-    if (context.cancelled) {
-      return ModuleRunResult(
-        output: '',
-        terminated: true,
-        error: 'Module terminated by user',
-      );
-    }
-    return ModuleRunResult(output: output, error: error, result: result);
   }
 
   /// Safely terminates the in-flight execution of (chat, module): live

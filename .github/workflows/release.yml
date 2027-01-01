@@ -224,7 +224,7 @@ jobs:
           PROOT_TAG="v26.10.08-a179d3e"
           PROOT_SHA256="d621d71fb68bf07accbada37ffc4208cf4a963eed70916ee68f848cbd9555cc3"
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          curl -fsSL -o /tmp/proot-aarch64.zip \
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/proot-aarch64.zip \
             "https://github.com/ahmed-alnassif/proot/releases/download/${PROOT_TAG}/proot-aarch64.zip"
           echo "${PROOT_SHA256}  /tmp/proot-aarch64.zip" | sha256sum --check
           rm -rf /tmp/proot-extracted && mkdir -p /tmp/proot-extracted
@@ -302,24 +302,31 @@ jobs:
             exit 1
           fi
           # The bundle must be a TAR the app can unpack: list the entries
-          # through the gzip stream (also fails on corruption). v1.69.5 —
+          # through the gzip stream (a non-zero tar exit — e.g. a corrupt
+          # bundle — aborts this step under `set -euo pipefail`). v1.69.5 —
           # the listing goes to a temp file: the old `tar -tzf | head`
           # pipeline closed the stream early and SIGPIPE'd tar, which
           # `set -euo pipefail` turned into a spurious gate failure on a
           # 258 MB bundle (the check itself was healthy).
+          # v1.69.6 — the layout check is ORDER-INDEPENDENT: the old gate
+          # whitelisted the SECOND entry positionally, but entry order
+          # depends on the base tarball — a reorder (e.g. `./lib64/`
+          # second) failed a healthy bundle. Check membership instead: the
+          # listing must contain the core rootfs directories as exact
+          # lines, whatever their position.
           LISTING="$(mktemp)"
           tar -tzf android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so > "$LISTING"
-          FIRST_ENTRY=$(sed -n '2p' "$LISTING")
-          echo "first entry: $FIRST_ENTRY"
-          case "$FIRST_ENTRY" in
-            bin/|usr/|etc/|home/|root/|srv/|opt/|var/|run/|boot/|dev/|proc/|sys/|mnt/|media/|tmp/|lib/|lib64/|sbin/|\./bin/|\./usr/|\./etc/|\./root/|\./var/|\./run/|\./tmp/|\./lib/|\./sbin/)
-              ;;
-            *)
-              echo "::error::unexpected first tar entry '$FIRST_ENTRY' — not a rootfs layout"
-              rm -f "$LISTING"
-              exit 1
-              ;;
-          esac
+          MISSING=""
+          for REQUIRED in ./bin/ ./etc/ ./root/ ./usr/; do
+            if ! grep -qx "$REQUIRED" "$LISTING"; then
+              MISSING="$MISSING $REQUIRED"
+            fi
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::error::rootfs bundle is missing required top-level directories:$MISSING — not a rootfs layout"
+            rm -f "$LISTING"
+            exit 1
+          fi
           rm -f "$LISTING"
           SIZE=$(stat -c%s android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so)
           echo "bundled rootfs: $SIZE bytes"
@@ -422,6 +429,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v apksigner >/dev/null 2>&1; then
+            sudo apt-get update -qq
             sudo apt-get install -y -qq apksigner
           fi
           # The universal APK (app-release.apk) is NOT matched by the glob

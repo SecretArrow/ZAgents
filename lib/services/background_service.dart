@@ -156,16 +156,14 @@ class BackgroundRunService implements BackgroundRun {
       }
     }
     _holds++;
-    if (_active) {
-      // A run already holds the service: only the refcount grows. The
-      // platform side upgrades itself to the standby foreground type the
-      // next time the service (re-)starts.
-      return;
-    }
     // v1.67.0 — the dedicated 'startStandby' channel method boots the
     // service in SPECIAL-USE mode (Android 14+): dataSync, the type agent
     // runs use, is capped at ~6 h/day on Android 15 and could never carry
-    // a 24/7 standby.
+    // a 24/7 standby. It is invoked EVEN when an agent run already holds
+    // the service (_active): the platform side upgrades the LIVE service
+    // in place (sticky standbyMode flag → specialUse foreground type) —
+    // skipping the call would leave a standby started mid-run as a plain
+    // dataSync hold subject to the 6-hour cap.
     try {
       _lastOperationSucceeded =
           await _channel.invokeMethod<bool>('startStandby', <String, dynamic>{
@@ -173,12 +171,11 @@ class BackgroundRunService implements BackgroundRun {
             'text': text,
           }) ??
           false;
-      _active = _lastOperationSucceeded;
+      if (_lastOperationSucceeded) _active = true;
     } catch (_) {
       // MissingPluginException (tests) or platform failure: the standby
-      // hold is still tracked Dart-side; the platform may simply lack
-      // the channel (never crash).
-      _active = false;
+      // hold is still tracked Dart-side; an agent run that already holds
+      // the service keeps _active true (never downgrade it here).
       _lastOperationSucceeded = false;
     }
   }

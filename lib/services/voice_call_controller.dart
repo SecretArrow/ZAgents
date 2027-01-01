@@ -239,6 +239,27 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   bool _stale(_VoiceTurn turn) =>
       turn.epoch != _callEpoch || state.phase == VoiceCallPhase.ended;
 
+  /// v1.69.6 — [start]'s own race guard: a hang-up (or a fresh restart)
+  /// that lands while [start] awaits its ready probes or the first
+  /// listen must win — the overtaken start abandons at its next
+  /// checkpoint and never re-opens the mic, never touches the live
+  /// call's state (the panel resurrecting after hang-up) and never flips
+  /// the phase. A HUNG-UP also stops the STT this start may have opened
+  /// after [end] already ran (nothing else would close that mic — later
+  /// [end] calls return early); a start superseded by a NEWER call
+  /// leaves the mic alone: the new call owns it now.
+  Future<bool> _startOvertaken(int epoch) async {
+    if (epoch == _callEpoch && !_ended) return false;
+    if (_ended) {
+      try {
+        await ref.read(voiceSttServiceProvider).stop();
+      } catch (_) {
+        // The mic is closed for the UI regardless.
+      }
+    }
+    return true;
+  }
+
   /// v1.62.0 — the barge-in release: completes the moment the current
   /// utterance is cut (barge-in, hang-up, restart), so the turn loop
   /// can never wedge on an engine speak() future that never settles.
@@ -276,6 +297,10 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     // clears, and a still-hanging speak (if any) is cut — the new
     // call's first turn must never wait on the old call's corpse.
     _callEpoch++;
+    // v1.69.6 — this start's generation: every checkpoint below compares
+    // it against the live call, so a hang-up or restart that lands in
+    // any of the awaits abandons the start instead of resurrecting it.
+    final int epoch = _callEpoch;
     _pendingTurns.clear();
     _turnInFlight = false;
     _cutSpeech();
@@ -289,6 +314,7 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     } catch (_) {
       // No dictation was running — the mic is the call's alone.
     }
+    if (await _startOvertaken(epoch)) return;
     final AppStrings strings = _strings();
     final VoiceSttService stt = ref.read(voiceSttServiceProvider);
     final VoiceTtsService tts = ref.read(voiceTtsServiceProvider);
@@ -298,6 +324,7 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     } catch (_) {
       micReady = false;
     }
+    if (await _startOvertaken(epoch)) return;
     if (!micReady) {
       _update(
         (VoiceCallState s) => s.copyWith(
@@ -313,7 +340,11 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     } catch (_) {
       ttsReady = false;
     }
+    if (await _startOvertaken(epoch)) return;
     await _listenIn(_initialMicLocale());
+    // The listen above may have opened the mic AFTER a hang-up raced
+    // these awaits — the guard closes it and leaves the ended phase be.
+    if (await _startOvertaken(epoch)) return;
     _update(
       (VoiceCallState s) =>
           s.copyWith(phase: VoiceCallPhase.listening, ttsSupported: ttsReady),
@@ -480,6 +511,10 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     try {
       await _runTurn(turn);
     } catch (error) {
+      // v1.69.6 — a failed turn of an ENDED (or restarted) call must
+      // never resurrect the panel: the error line belongs to the live
+      // call only.
+      if (_stale(turn)) return;
       _update(
         (VoiceCallState s) => s.copyWith(
           phase: VoiceCallPhase.listening,
