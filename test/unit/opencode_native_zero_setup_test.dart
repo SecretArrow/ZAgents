@@ -34,48 +34,51 @@ void main() {
     OpenCodeNativeRuntime runningRuntime() => OpenCodeNativeRuntime(
       readNativeInfo: () async =>
           OpenCodeNativeInfo(nativeLibraryDir: '${tempRoot.path}/nativelib'),
-      launchProcess: (String exe, List<String> args, Map<String, String> env) async =>
-          NativeProcessHandle(
-            exitCode: Completer<int>().future,
-            kill: () async => true,
-          ),
+      launchProcess:
+          (String exe, List<String> args, Map<String, String> env) async =>
+              NativeProcessHandle(
+                exitCode: Completer<int>().future,
+                kill: () async => true,
+              ),
       probeServer: (Uri base, String pw) async => true,
       installDirFactory: () async => installDir,
       probeTimeout: const Duration(milliseconds: 200),
       probeInterval: const Duration(milliseconds: 10),
     );
 
-    test('an empty model triggers the resolver and is used for the request',
-        () async {
-      final OpenCodeNativeRuntime runtime = runningRuntime();
-      addTearDown(runtime.dispose);
-      bool resolverCalled = false;
-      final OpenCodeNativeClient client = OpenCodeNativeClient(
-        runtime: runtime,
-        modelResolver: () async {
-          resolverCalled = true;
-          return 'opencode/auto-picked-model';
-        },
-      );
-
-      // The inner transport has no server in this test — the request
-      // itself fails, but the RESOLVER path is what this test observes.
-      try {
-        await client.complete(
-          config: const LlmConfig(
-            baseUrl: 'http://127.0.0.1:4097',
-            apiKey: '',
-            model: '',
-          ),
-          messages: const <Map<String, dynamic>>[
-            <String, dynamic>{'role': 'user', 'content': 'hello'},
-          ],
+    test(
+      'an empty model triggers the resolver and is used for the request',
+      () async {
+        final OpenCodeNativeRuntime runtime = runningRuntime();
+        addTearDown(runtime.dispose);
+        bool resolverCalled = false;
+        final OpenCodeNativeClient client = OpenCodeNativeClient(
+          runtime: runtime,
+          modelResolver: () async {
+            resolverCalled = true;
+            return 'opencode/auto-picked-model';
+          },
         );
-      } catch (_) {
-        // expected: no opencode server in the test zone
-      }
-      expect(resolverCalled, isTrue);
-    });
+
+        // The inner transport has no server in this test — the request
+        // itself fails, but the RESOLVER path is what this test observes.
+        try {
+          await client.complete(
+            config: const LlmConfig(
+              baseUrl: 'http://127.0.0.1:4097',
+              apiKey: '',
+              model: '',
+            ),
+            messages: const <Map<String, dynamic>>[
+              <String, dynamic>{'role': 'user', 'content': 'hello'},
+            ],
+          );
+        } catch (_) {
+          // expected: no opencode server in the test zone
+        }
+        expect(resolverCalled, isTrue);
+      },
+    );
 
     test('a preset model never consults the resolver', () async {
       final OpenCodeNativeRuntime runtime = runningRuntime();
@@ -123,7 +126,10 @@ void main() {
     test('clamps into the honest 2-98% window at both ends', () {
       const int bundle = 258 * 1024 * 1024;
       expect(
-        OpenCodeNativeRuntime.progressFor(extractedBytes: 0, bundleBytes: bundle),
+        OpenCodeNativeRuntime.progressFor(
+          extractedBytes: 0,
+          bundleBytes: bundle,
+        ),
         0.02,
       );
       expect(

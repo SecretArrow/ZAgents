@@ -129,8 +129,9 @@ class _OpenCodeTasksScreenState extends ConsumerState<OpenCodeTasksScreen> {
         serve ??= preset;
       }
     }
-    final ProviderPreset? chosen =
-        (activeNative && native != null) ? native : (serve ?? native);
+    final ProviderPreset? chosen = (activeNative && native != null)
+        ? native
+        : (serve ?? native);
     // v1.70.0 — a fresh native preset carries no key until the first
     // install generates the serve password; substitute the runtime's
     // live password so the probe/VM paths never 401 on a zero-setup

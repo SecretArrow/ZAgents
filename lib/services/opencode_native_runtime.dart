@@ -1284,10 +1284,10 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
   static Future<int?> _duDirSizeKb(String path) async {
     if (!Platform.isAndroid) return null;
     try {
-      final ProcessResult result = await Process.run(
-        '/system/bin/du',
-        <String>['-sk', path],
-      );
+      final ProcessResult result = await Process.run('/system/bin/du', <String>[
+        '-sk',
+        path,
+      ]);
       if (result.exitCode != 0) return null;
       final String out = (result.stdout as String).trim();
       if (out.isEmpty) return null;

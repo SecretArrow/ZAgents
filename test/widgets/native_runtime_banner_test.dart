@@ -31,10 +31,8 @@ void main() {
     }
   });
 
-  AppSettings defaultSettings() => AppSettings(
-    apiKey: 'test-key',
-    model: 'gpt-test',
-  );
+  AppSettings defaultSettings() =>
+      AppSettings(apiKey: 'test-key', model: 'gpt-test');
 
   AppSettings nativeSettings() => defaultSettings().copyWith(
     engine: LlmEngine.opencodeNative,
@@ -53,9 +51,7 @@ void main() {
         DefaultMaterialLocalizations.delegate,
       ],
       supportedLocales: <Locale>[Locale('en')],
-      home: Scaffold(
-        body: Column(children: <Widget>[NativeRuntimeBanner()]),
-      ),
+      home: Scaffold(body: Column(children: <Widget>[NativeRuntimeBanner()])),
     ),
   );
 
@@ -97,7 +93,10 @@ void main() {
     expect(find.byKey(const Key('native-runtime-banner')), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsWidgets);
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    expect(find.byKey(const Key('native-runtime-banner-percent')), findsNothing);
+    expect(
+      find.byKey(const Key('native-runtime-banner-percent')),
+      findsNothing,
+    );
   });
 
   testWidgets('stays hidden for non-native engines even while busy', (
