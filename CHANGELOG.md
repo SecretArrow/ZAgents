@@ -4,6 +4,20 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.69.7 — the release-gate fix: merged-usr /bin is a symlink, not a directory
+
+The v1.69.6 run rebuilt the 258 MB bundle cleanly and died on the NEW
+order-independent inject gate: it required `./bin/` as an exact listing
+line, but on merged-usr Ubuntu 26.04 `/bin` is a SYMLINK to `usr/bin`
+and tar lists symlinks WITHOUT a trailing slash (`./bin`). Same
+self-inflicted-gate failure class as v1.69.5 — the bundle was healthy.
+
+* The gate now matches each required top-level name in either form
+  (`./bin` or `./bin/`), still order-independent.
+* No app code changed beyond the version constant (`kAppVersion`
+  1.69.7, pubspec 1.69.7+115). The v1.69.6 runtime/feature fixes (see
+  below) ride in this release unchanged.
+
 ## v1.69.6 — the autofix pass: the post-install runtime, every feature audited
 
 v1.69.5 proved the bundled Ubuntu machine ships intact inside the APK;

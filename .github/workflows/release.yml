@@ -311,15 +311,16 @@ jobs:
           # v1.69.6 — the layout check is ORDER-INDEPENDENT: the old gate
           # whitelisted the SECOND entry positionally, but entry order
           # depends on the base tarball — a reorder (e.g. `./lib64/`
-          # second) failed a healthy bundle. Check membership instead: the
-          # listing must contain the core rootfs directories as exact
-          # lines, whatever their position.
+          # second) failed a healthy bundle. Check membership instead.
+          # NOTE: on merged-usr Ubuntu `/bin` is a SYMLINK to `usr/bin`,
+          # and tar lists symlinks WITHOUT a trailing slash — so each
+          # required name matches either form (`./bin` or `./bin/`).
           LISTING="$(mktemp)"
           tar -tzf android/app/src/main/jniLibs/arm64-v8a/libzagents-rootfs.so > "$LISTING"
           MISSING=""
-          for REQUIRED in ./bin/ ./etc/ ./root/ ./usr/; do
-            if ! grep -qx "$REQUIRED" "$LISTING"; then
-              MISSING="$MISSING $REQUIRED"
+          for REQUIRED in bin etc root usr; do
+            if ! grep -qE "^\./${REQUIRED}/?\$" "$LISTING"; then
+              MISSING="$MISSING ./${REQUIRED}"
             fi
           done
           if [ -n "$MISSING" ]; then
