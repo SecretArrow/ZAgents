@@ -367,6 +367,15 @@ class VoiceSttService {
     if (_lastListeningMicros > scheduledAt) return;
     final String? locale = _activeLocaleId;
     if (locale == null) return;
+    // v1.71.0 — re-claim the plugin's callback channel on EVERY re-arm:
+    // a dictation that initialized while the call was live (or during
+    // the just-ended session) owns the static channel, and without the
+    // reclaim every subsequent re-arm session would receive zero
+    // events — the deaf-line class. The await is race-checked right
+    // after (same guards as the listen below).
+    await _reclaimChannel();
+    if (!_callMode || generation != _generation) return;
+    if (_lastListeningMicros > scheduledAt) return;
     try {
       await _engine.listen(
         onResult: _onPlatformResult,
@@ -449,6 +458,14 @@ class VoiceSttService {
       // like the plugin's own stop would have.
       _silenceStopInFlight = true;
       unawaited(_stopEngineForSilence());
+      // v1.71.0 — the stop's terminal status is what re-arms the loop,
+      // but a wedged recognizer (or a stolen channel) never emits one:
+      // _silenceStopInFlight would stay true and the line would go deaf
+      // with isListening still true. Schedule a FALLBACK re-arm; the
+      // single-flight replacement in _scheduleRearm plus the
+      // _lastListeningMicros shield abort it the moment the terminal
+      // status path re-arms first.
+      _scheduleRearm(_generation, gap: rearmGap * 2);
     });
   }
 

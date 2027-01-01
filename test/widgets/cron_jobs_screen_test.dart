@@ -99,9 +99,21 @@ void main() {
     );
     await tester.pump();
 
-    // Navigate: Settings tab → the cron tile sits right below the
-    // Appearance section (second card from the top of the list).
+    // Navigate (v1.72.0: Settings is a hub): Settings tab → the
+    // Automation & Background hub tile → the cron tile on top of that
+    // category screen.
     await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-hub-automation')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('settings-hub-automation')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
       EnginePhase.sendSemanticsUpdate,

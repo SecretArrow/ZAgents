@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zagents/di.dart';
 import 'package:zagents/main.dart';
 import 'package:zagents/models/models.dart';
+import 'package:zagents/ui/screens/settings_appearance_screen.dart';
 import 'package:zagents/ui/screens/settings_screen.dart';
 
 import '../../test/support/test_doubles.dart';
@@ -39,6 +40,29 @@ void main() {
     expect(find.text('Tanya apa saja…'), findsNothing);
   });
 
+  /// v1.72.0: Settings is a hub — the language radios live on the
+  /// Appearance & Language category screen. Scrolls the hub tile into
+  /// view, taps it and settles.
+  Future<void> openAppearanceCategory(WidgetTester tester) async {
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-hub-appearance')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+    await tester.tap(find.byKey(const Key('settings-hub-appearance')));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+    expect(find.byType(SettingsAppearanceScreen), findsOneWidget);
+  }
+
   testWidgets('switching to Bahasa Indonesia updates home and settings', (
     WidgetTester tester,
   ) async {
@@ -54,10 +78,11 @@ void main() {
     );
     expect(find.byType(SettingsScreen), findsOneWidget);
 
-    // The language section sits below the fold (and gained an extra switch
-    // tile above it in v1.15.0). The settings list is long, so the section
-    // header and its radio tiles may not fit the viewport TOGETHER anymore:
-    // scroll to the header first, assert it, then scroll to the radios.
+    // v1.72.0: the language section lives on the Appearance & Language
+    // category screen. Its ListView is short, but the section header and
+    // its radio tiles may not fit the viewport TOGETHER: scroll to the
+    // header first, assert it, then scroll to the radios.
+    await openAppearanceCategory(tester);
     await tester.dragUntilVisible(
       find.text('LANGUAGE'),
       find.byType(ListView),
@@ -68,7 +93,10 @@ void main() {
       EnginePhase.sendSemanticsUpdate,
       const Duration(seconds: 15),
     );
-    expect(find.text('Settings'), findsOneWidget);
+    expect(
+      find.text('Appearance & Language'),
+      findsOneWidget,
+    ); // the category screen's AppBar
     expect(find.text('LANGUAGE'), findsOneWidget); // section titles uppercase
 
     await tester.dragUntilVisible(
@@ -91,7 +119,8 @@ void main() {
       const Duration(seconds: 15),
     );
 
-    // The header may have scrolled out of the lazy viewport: bring it back.
+    // The category screen re-renders in Indonesian immediately — the
+    // language controls stay on THIS screen.
     await tester.dragUntilVisible(
       find.text('BAHASA'),
       find.byType(ListView),
@@ -103,18 +132,27 @@ void main() {
       const Duration(seconds: 15),
     );
 
-    // Settings screen re-renders in Indonesian immediately.
-    expect(find.text('Pengaturan'), findsOneWidget);
+    expect(find.text('Tampilan & Bahasa'), findsOneWidget);
     expect(find.text('BAHASA'), findsOneWidget);
     expect(find.text('English (bawaan)'), findsOneWidget);
     expect(find.text('Settings'), findsNothing);
 
     // The choice is persisted in the settings controller.
-    final BuildContext context = tester.element(find.byType(SettingsScreen));
+    final BuildContext context = tester.element(
+      find.byType(SettingsAppearanceScreen),
+    );
     final ProviderContainer container = ProviderScope.containerOf(context);
     expect(container.read(settingsProvider).languageCode, 'id');
 
-    // Go back home: composer hint is now Indonesian.
+    // Back to the hub (now Indonesian), then home: the composer hint is
+    // Indonesian too.
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+    expect(find.text('Pengaturan'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -125,7 +163,10 @@ void main() {
     expect(find.text('Ask anything…'), findsNothing);
   });
 
-  testWidgets('app bar language menu switches back to English', (
+  // v1.71.0 — the app-bar quick language menu is REMOVED (language
+  // lives only in Settings). The old menu-based switch-back test is
+  // replaced by a guard: the menu must NOT exist on the home app bar.
+  testWidgets('app bar has no language quick menu (v1.71.0)', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
@@ -138,25 +179,14 @@ void main() {
     // Stored preference wins on startup: Indonesian.
     expect(find.text('Tanya apa saja…'), findsOneWidget);
 
-    // Quick switch from the app bar popup menu.
-    await tester.tap(find.byKey(const Key('language-menu')));
-    await tester.pumpAndSettle(
-      const Duration(milliseconds: 100),
-      EnginePhase.sendSemanticsUpdate,
-      const Duration(seconds: 15),
-    );
-    await tester.tap(find.byKey(const Key('language-menu-en')));
-    await tester.pumpAndSettle(
-      const Duration(milliseconds: 100),
-      EnginePhase.sendSemanticsUpdate,
-      const Duration(seconds: 15),
-    );
-    expect(find.text('Ask anything…'), findsOneWidget);
-    expect(find.text('Tanya apa saja…'), findsNothing);
+    // The quick menu is gone; language switching is Settings-only.
+    expect(find.byKey(const Key('language-menu')), findsNothing);
+    expect(find.byIcon(Icons.language_rounded), findsNothing);
   });
 
-  // v1.54.0 — Spanish is a first-class locale: a third radio row in
-  // Settings (native name 'Español') flips the whole UI to the es bundle.
+  // v1.54.0 — Spanish is a first-class locale: a third radio row on
+  // the Appearance & Language category screen (native name 'Español')
+  // flips the whole UI to the es bundle.
   testWidgets('switching to Spanish updates settings and home', (
     WidgetTester tester,
   ) async {
@@ -171,7 +201,9 @@ void main() {
     );
     expect(find.byType(SettingsScreen), findsOneWidget);
 
-    // Reveal the language section, then the Spanish radio below it.
+    // v1.72.0: reveal the Appearance & Language category screen, then
+    // the Spanish radio below its header.
+    await openAppearanceCategory(tester);
     await tester.dragUntilVisible(
       find.text('LANGUAGE'),
       find.byType(ListView),
@@ -203,7 +235,8 @@ void main() {
     );
 
     // The header may have scrolled out of the lazy viewport (same as the
-    // Bahasa flow above): bring it back before asserting.
+    // Bahasa flow above): bring it back before asserting. The language
+    // controls stay on the category screen.
     await tester.dragUntilVisible(
       find.text('IDIOMA'),
       find.byType(ListView),
@@ -215,16 +248,26 @@ void main() {
       const Duration(seconds: 15),
     );
 
-    // Settings re-renders in Spanish immediately.
-    expect(find.text('Ajustes'), findsOneWidget);
+    // The category screen re-renders in Spanish immediately.
+    expect(find.text('Apariencia e Idioma'), findsOneWidget);
     expect(find.text('IDIOMA'), findsOneWidget);
 
     // The choice is persisted in the settings controller.
-    final BuildContext context = tester.element(find.byType(SettingsScreen));
+    final BuildContext context = tester.element(
+      find.byType(SettingsAppearanceScreen),
+    );
     final ProviderContainer container = ProviderScope.containerOf(context);
     expect(container.read(settingsProvider).languageCode, 'es');
 
-    // Go back home: composer hint is now Spanish.
+    // Back to the hub (now Spanish), then home: the composer hint is
+    // Spanish too.
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+    expect(find.text('Ajustes'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),

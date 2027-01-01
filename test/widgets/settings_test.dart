@@ -66,6 +66,38 @@ void main() {
     return container;
   }
 
+  /// v1.72.0: Settings is a HUB — every category lives on its own
+  /// sub-screen. Scrolls the hub tile into view (the ten cards overflow
+  /// the test viewport), taps it and settles on the category screen.
+  /// The hub list KEEPS its scroll offset across hops (back-navigation
+  /// restores it), so the list is first swiped back to the top — that
+  /// way the reveal drag always scrolls DOWN toward the target card,
+  /// whether it sits above or below the current viewport.
+  Future<void> openCategory(WidgetTester tester, Key hubKey) async {
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 10000));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(hubKey),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+    await tester.tap(find.byKey(hubKey));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+  }
+
   /// v1.49.0: the Skills manager is reachable from Settings, exactly like
   /// the Modules manager — tapping the tile pushes [SkillsScreen]. The
   /// manager loads its list through native file IO, which only completes
@@ -75,9 +107,10 @@ void main() {
     WidgetTester tester,
   ) async {
     await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-extensions'));
 
-    // The Skills section sits below the fold in the settings ListView —
-    // drag until the tile is built and visible before tapping.
+    // The Skills tile sits at the top of the Extensions screen, but the
+    // reveal drag is kept for symmetry with the other tile taps.
     await tester.scrollUntilVisible(
       find.byKey(const Key('skills-manager-tile')),
       200,
@@ -121,6 +154,7 @@ void main() {
   });
 
   Future<void> openProviders(WidgetTester tester) async {
+    await openCategory(tester, const Key('settings-hub-connection'));
     await tester.tap(find.byKey(const Key('providers-tile')));
     await tester.pumpAndSettle(
       const Duration(milliseconds: 100),
@@ -160,6 +194,7 @@ void main() {
     WidgetTester tester,
   ) async {
     await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-connection'));
 
     expect(find.byKey(const Key('providers-tile')), findsOneWidget);
     // The old inline connection fields are gone — CRUD moved to the
@@ -173,8 +208,10 @@ void main() {
     WidgetTester tester,
   ) async {
     final ProviderContainer container = await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-ai'));
 
-    // The agent section sits below the fold: scroll before asserting.
+    // The agent card sits below the fold of the AI screen's ListView:
+    // scroll before asserting.
     await tester.dragUntilVisible(
       find.byKey(const Key('agent-mode-switch')),
       find.byType(ListView),
@@ -273,6 +310,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final ProviderContainer container = await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-ai'));
 
     await tester.dragUntilVisible(
       find.byKey(const Key('plan-first-switch')),
@@ -301,6 +339,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final ProviderContainer container = await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-extensions'));
 
     await tester.dragUntilVisible(
       find.byKey(const Key('device-commands-switch')),
@@ -330,6 +369,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final ProviderContainer container = await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-privacy'));
 
     await tester.dragUntilVisible(
       find.byKey(const Key('ip-switch-warn-switch')),
@@ -359,6 +399,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final ProviderContainer container = await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-appearance'));
 
     // Dark is the default (v1.3.0 look preserved).
     expect(container.read(settingsProvider).themeMode, ThemeModeSetting.dark);
@@ -687,45 +728,34 @@ void main() {
     expect(container.read(settingsProvider).presets.length, 12);
   });
 
-  testWidgets('local AI tile sits directly below the cron jobs tile', (
+  // v1.72.0 — the settings screen became a hub: the cron tile lives on
+  // the Automation & Background screen and the Local AI tile on the
+  // Connection & Providers screen. The old order-pinning assertion
+  // (Local AI directly below Cron) no longer applies across categories;
+  // the guarantee now is that BOTH tiles exist and are reachable via
+  // their hub tiles.
+  testWidgets('cron and Local AI tiles are reachable via their hub tiles', (
     WidgetTester tester,
   ) async {
     await openSettings(tester);
 
-    // The Local AI section sits below the Cron jobs section — both
-    // tiles live below the fold of the lazy settings ListView.
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ollama-manage-tile')),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle(
-      const Duration(milliseconds: 100),
-      EnginePhase.sendSemanticsUpdate,
-      const Duration(seconds: 15),
-    );
-
-    // scrollUntilVisible stops as soon as the Local AI tile enters the
-    // lazy build range at the TOP edge — which disposes the Cron jobs
-    // section just above it. Drag the list back down a bit so the
-    // viewport covers BOTH sections (they are one small section apart,
-    // the viewport is ~470 px tall), then assert presence and order.
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, 220));
-    await tester.pumpAndSettle(
-      const Duration(milliseconds: 100),
-      EnginePhase.sendSemanticsUpdate,
-      const Duration(seconds: 15),
-    );
-
+    // Automation & Background owns the cron jobs tile.
+    await openCategory(tester, const Key('settings-hub-automation'));
     expect(find.byKey(const Key('cron-jobs-tile')), findsOneWidget);
-    expect(find.byKey(const Key('ollama-manage-tile')), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.byKey(const Key('cron-jobs-tile'))).dy,
-      lessThan(
-        tester.getTopLeft(find.byKey(const Key('ollama-manage-tile'))).dy,
-      ),
-      reason: 'Local AI must sit directly below the Cron jobs section',
+    // The Local AI tile is NOT on this category screen.
+    expect(find.byKey(const Key('ollama-manage-tile')), findsNothing);
+
+    // Back to the hub, then into Connection & Providers.
+    await tester.pageBack();
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
     );
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    await openCategory(tester, const Key('settings-hub-connection'));
+    expect(find.byKey(const Key('ollama-manage-tile')), findsOneWidget);
+    expect(find.byKey(const Key('cron-jobs-tile')), findsNothing);
   });
 
   testWidgets('a provider can be deleted from the editor', (
@@ -856,9 +886,10 @@ void main() {
   testWidgets('OpenCode Native section shows status + install action '
       '(v1.68.0)', (WidgetTester tester) async {
     await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-native'));
 
-    // The section sits at the list's END (under Avatar) — reveal it like
-    // every other below-fold section.
+    // The section is the native screen's only card; the reveal drag is
+    // kept for symmetry with the other tile assertions.
     await tester.scrollUntilVisible(
       find.byKey(const Key('opencode-native-status-tile')),
       200,
@@ -893,8 +924,9 @@ void main() {
     WidgetTester tester,
   ) async {
     final ProviderContainer container = await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-privacy'));
 
-    // The section sits below the agent card: reveal it first.
+    // The UA card sits below the app-lock card: reveal it first.
     await tester.dragUntilVisible(
       find.byKey(const Key('ua-mode-dropdown')),
       find.byType(ListView),
@@ -944,8 +976,9 @@ void main() {
     WidgetTester tester,
   ) async {
     final ProviderContainer container = await openSettings(tester);
+    await openCategory(tester, const Key('settings-hub-privacy'));
 
-    // The UA section sits below the fold: reveal it first.
+    // The UA card sits below the app-lock card: reveal it first.
     await tester.dragUntilVisible(
       find.byKey(const Key('ask-random-ua-switch')),
       find.byType(ListView),
@@ -980,10 +1013,11 @@ void main() {
       WidgetTester tester,
     ) async {
       await openSettings(tester);
+      await openCategory(tester, const Key('settings-hub-automation'));
 
-      // The tile sits below the fold (the v1.51.0 Local AI section pushed
-      // it further down the lazy list): reveal it first, like the sibling
-      // tap test below.
+      // The tile sits below the fold of the Automation screen (under
+      // the cron card + four switches): reveal it first, like the
+      // sibling tap test below.
       await tester.dragUntilVisible(
         find.byKey(const Key('battery-reliability-tile')),
         find.byType(ListView),
@@ -1007,8 +1041,10 @@ void main() {
       final RecordingBackgroundRun background = container.read(
         backgroundRunServiceProvider,
       ) as RecordingBackgroundRun;
+      await openCategory(tester, const Key('settings-hub-automation'));
 
-      // The tile sits below the fold in the Agent section: reveal it first.
+      // The tile sits below the fold in the background card: reveal it
+      // first.
       await tester.dragUntilVisible(
         find.byKey(const Key('battery-reliability-tile')),
         find.byType(ListView),
@@ -1037,21 +1073,11 @@ void main() {
       WidgetTester tester,
     ) async {
       await openSettings(tester);
+      await openCategory(tester, const Key('settings-hub-about'));
 
-      // Both tiles live near the list bottom and the settings ListView
-      // builds lazily: reveal the section FIRST, then assert.
+      // Both tiles live on the About & Updates screen's single card.
       final Finder helpTile = find.byKey(const Key('help-tile'));
       final Finder aboutTile = find.byKey(const Key('about-tile'));
-      await tester.dragUntilVisible(
-        aboutTile,
-        find.byType(ListView),
-        const Offset(0, -200),
-      );
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 15),
-      );
       expect(helpTile, findsOneWidget);
       expect(aboutTile, findsOneWidget);
       final double helpY2 = tester.getTopLeft(helpTile).dy;
@@ -1068,18 +1094,9 @@ void main() {
       expect(find.byType(AboutScreen), findsOneWidget);
       expect(find.byKey(const Key('about-version')), findsOneWidget);
 
-      // Back to settings, then Help opens the dedicated guide screen.
+      // Back to the About & Updates category screen, then Help opens the
+      // dedicated guide screen.
       await tester.pageBack();
-      await tester.pumpAndSettle(
-        const Duration(milliseconds: 100),
-        EnginePhase.sendSemanticsUpdate,
-        const Duration(seconds: 15),
-      );
-      await tester.dragUntilVisible(
-        helpTile,
-        find.byType(ListView),
-        const Offset(0, 200),
-      );
       await tester.pumpAndSettle(
         const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate,

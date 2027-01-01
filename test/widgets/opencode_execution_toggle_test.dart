@@ -65,6 +65,20 @@ void main() {
     return container;
   }
 
+  /// v1.72.0: Settings is a hub — the execution controls live on the
+  /// AI Behavior category screen. Scrolls the hub tile into view, taps
+  /// it and settles.
+  Future<void> openAiCategory(WidgetTester tester) async {
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-hub-ai')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('settings-hub-ai')));
+    await settle(tester);
+  }
+
   testWidgets('OpenCode Serve engine shows the toggle and tasks tile', (
     WidgetTester tester,
   ) async {
@@ -72,9 +86,10 @@ void main() {
       tester,
       settings: AppSettings(engine: LlmEngine.opencodeServe),
     );
+    await openAiCategory(tester);
 
-    // The execution section sits right below the provider summary
-    // card; reveal it in the lazy settings list before asserting.
+    // The execution section sits below the agent + auto-retry cards;
+    // reveal it in the lazy AI screen list before asserting.
     await tester.scrollUntilVisible(
       find.byKey(const Key('opencode-execution-toggle')),
       200,
@@ -89,6 +104,9 @@ void main() {
     WidgetTester tester,
   ) async {
     await openSettings(tester, settings: AppSettings(engine: LlmEngine.openai));
+    // v1.72.0: the controls live on the AI Behavior screen — open the
+    // category first, THEN assert the gate never built them.
+    await openAiCategory(tester);
 
     // The whole section is gated on the engine: neither control is
     // ever built (skipOffstage false also covers never-built lazy
@@ -113,6 +131,7 @@ void main() {
     // The execution mode ships OFF.
     expect(container.read(settingsProvider).opencodeExecutionMode, isFalse);
 
+    await openAiCategory(tester);
     await tester.scrollUntilVisible(
       find.byKey(const Key('opencode-execution-toggle')),
       200,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,32 +48,51 @@ class VoiceCallPanel extends ConsumerWidget {
       ),
       child: Row(
         children: <Widget>[
-          Icon(
-            _phaseIcon(call.phase),
-            size: 22,
-            color: deadWithNote
-                ? Theme.of(context).colorScheme.error
-                : palette.muted,
-          ),
+          if (call.phase == VoiceCallPhase.connecting)
+            const SizedBox(
+              key: Key('voice-connecting-spinner'),
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            Icon(
+              _phaseIcon(call.phase),
+              size: 22,
+              color: deadWithNote
+                  ? Theme.of(context).colorScheme.error
+                  : palette.muted,
+            ),
           const SizedBox(width: 8),
-          Text(
-            _phaseLabel(strings, call.phase),
-            key: const Key('voice-phase-label'),
-            style: text.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+          Flexible(
+            child: Text(
+              _phaseLabel(strings, call.phase),
+              key: const Key('voice-phase-label'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+            ),
           ),
           if (chip != null) ...<Widget>[
             const SizedBox(width: 8),
-            Container(
-              key: const Key('voice-language-chip'),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
-                color: palette.background,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: palette.border),
-              ),
-              child: Text(
-                chip,
-                style: text.bodySmall?.copyWith(color: palette.muted),
+            Flexible(
+              child: Container(
+                key: const Key('voice-language-chip'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: palette.background,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Text(
+                  chip,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodySmall?.copyWith(color: palette.muted),
+                ),
               ),
             ),
           ],
@@ -80,6 +101,31 @@ class VoiceCallPanel extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
+                // v1.71.0 — the live duration + queue badge row: the
+                // user can see the call is alive and how many utterances
+                // are waiting while the agent works.
+                if (call.phase != VoiceCallPhase.ended &&
+                    (call.startedAt != null || call.queuedTurns > 0))
+                  Row(
+                    children: <Widget>[
+                      if (call.startedAt != null)
+                        _CallDurationText(
+                          key: const Key('voice-call-duration'),
+                          startedAt: call.startedAt!,
+                        ),
+                      if (call.startedAt != null && call.queuedTurns > 0)
+                        const SizedBox(width: 8),
+                      if (call.queuedTurns > 0)
+                        Text(
+                          strings.voiceQueuedCount(call.queuedTurns),
+                          key: const Key('voice-call-queued'),
+                          style: text.bodySmall?.copyWith(
+                            color: palette.muted,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
                 if (call.lastTranscript != null)
                   Text(
                     call.lastTranscript!,
@@ -115,7 +161,7 @@ class VoiceCallPanel extends ConsumerWidget {
               icon: Icon(
                 call.phase == VoiceCallPhase.ended
                     ? Icons.mic_off_rounded
-                    : Icons.mic_rounded,
+                    : Icons.call_end_rounded,
               ),
             ),
           ),
@@ -158,4 +204,53 @@ class VoiceCallPanel extends ConsumerWidget {
   }
 
   String _nameOf(String code) => voiceLanguageByCode(code)?.englishName ?? code;
+}
+
+/// v1.71.0 — the live call duration (mm:ss), ticking once a second.
+/// The timer lives in this leaf widget so the rest of the panel never
+/// rebuilds on the tick.
+class _CallDurationText extends StatefulWidget {
+  const _CallDurationText({super.key, required this.startedAt});
+
+  final int startedAt;
+
+  @override
+  State<_CallDurationText> createState() => _CallDurationTextState();
+}
+
+class _CallDurationTextState extends State<_CallDurationText> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  String _label() {
+    final int elapsed =
+        (DateTime.now().millisecondsSinceEpoch - widget.startedAt) ~/ 1000;
+    if (elapsed < 0) return '0:00';
+    final int m = elapsed ~/ 60;
+    final int s = elapsed % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      _label(),
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+      ),
+    );
+  }
 }

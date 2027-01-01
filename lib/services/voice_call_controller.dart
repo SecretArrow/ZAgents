@@ -68,6 +68,8 @@ class VoiceCallState {
     this.lastReply,
     this.error,
     this.ttsSupported = true,
+    this.startedAt,
+    this.queuedTurns = 0,
   });
 
   /// Where the call currently is.
@@ -98,6 +100,14 @@ class VoiceCallState {
   /// False once the reply language has no installed TTS voice.
   final bool ttsSupported;
 
+  /// v1.71.0 — wall-clock epoch-ms of the call's [start]; drives the
+  /// panel's live duration timer.
+  final int? startedAt;
+
+  /// v1.71.0 — utterances queued while the agent works (the panel's
+  /// queue badge — the user can tell 1 from 5 waiting prompts).
+  final int queuedTurns;
+
   VoiceCallState copyWith({
     VoiceCallPhase? phase,
     String? userLanguage,
@@ -108,6 +118,8 @@ class VoiceCallState {
     String? lastReply,
     Object? error = _unset,
     bool? ttsSupported,
+    int? startedAt,
+    int? queuedTurns,
   }) => VoiceCallState(
     phase: phase ?? this.phase,
     userLanguage: userLanguage ?? this.userLanguage,
@@ -122,6 +134,8 @@ class VoiceCallState {
     lastReply: lastReply ?? this.lastReply,
     error: error == _unset ? this.error : error as String?,
     ttsSupported: ttsSupported ?? this.ttsSupported,
+    startedAt: startedAt ?? this.startedAt,
+    queuedTurns: queuedTurns ?? this.queuedTurns,
   );
 }
 
@@ -229,6 +243,16 @@ class VoiceCallController extends Notifier<VoiceCallState> {
   bool _ended = false;
   bool _turnInFlight = false;
 
+  /// v1.71.0 — the in-flight turn's RAW transcript + whether it has
+  /// already been DISPATCHED to the chat. Platforms that re-deliver a
+  /// growing utterance as cumulative finals can land an extension of
+  /// the ALREADY-POPPED turn while it is being refined/sent: without
+  /// this shield the same words become a second near-duplicate prompt
+  /// ("kok dijawab dua kali"). Extensions before dispatch are dropped;
+  /// after dispatch they are genuinely new words and queue normally.
+  String? _inFlightRaw;
+  bool _inFlightDispatched = false;
+
   /// v1.62.0 — the call generation: bumped by every [start]. A turn is
   /// STALE once its call ended (hang-up) or a fresh call began — stale
   /// turns abandon at their next checkpoint and never re-queue, never
@@ -303,8 +327,14 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     final int epoch = _callEpoch;
     _pendingTurns.clear();
     _turnInFlight = false;
+    _inFlightRaw = null;
+    _inFlightDispatched = false;
     _cutSpeech();
-    _update((VoiceCallState s) => const VoiceCallState());
+    // v1.71.0 — the panel's duration timer starts here.
+    _update(
+      (VoiceCallState s) =>
+          VoiceCallState(startedAt: DateTime.now().millisecondsSinceEpoch),
+    );
     // v1.62.0 — one platform recognizer, one owner: a composer
     // dictation still running would be torn down by the call's own
     // listen anyway — stopping it here keeps the composer's UI state
@@ -388,7 +418,22 @@ class VoiceCallController extends Notifier<VoiceCallState> {
 
   /// Live caption: the latest partial transcript.
   void _onPartial(String text) {
+    // v1.71.0 — while the reply is being SPOKEN the open mic hears the
+    // speaker: echo-like partials (the same shield the finals use) must
+    // not overwrite the live caption with the assistant's own words.
+    // Barge-in speech says something ELSE and passes.
+    if (state.phase == VoiceCallPhase.speaking && _echoGuard.swallows(text)) {
+      return;
+    }
     _update((VoiceCallState s) => s.copyWith(lastTranscript: text));
+  }
+
+  /// v1.71.0 — mirrors the queue length into the state (the panel's
+  /// N-queued badge).
+  void _syncQueueCount() {
+    _update(
+      (VoiceCallState s) => s.copyWith(queuedTurns: _pendingTurns.length),
+    );
   }
 
   /// One settled transcript — the whole turn entry point.
@@ -413,9 +458,27 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     // CUMULATIVE finals (a, a b, a b c): a new final that starts with
     // the still-QUEUED previous one REPLACES it (the same words, more
     // of them) instead of queueing a near-duplicate prompt.
-    final bool cumulative =
+    final bool cumulativeQueued =
         _pendingTurns.isNotEmpty &&
         _extendsText(trimmed, _pendingTurns.last.text);
+    // v1.71.0 — the IN-FLIGHT twin: an extension of the turn currently
+    // being refined/sent (not yet dispatched) replaces nothing and
+    // queues nothing — it IS that turn, with more words.
+    final String? inFlightRaw = _inFlightRaw;
+    final bool cumulativeInFlight =
+        inFlightRaw != null &&
+        !_inFlightDispatched &&
+        _turnInFlight &&
+        _extendsText(trimmed, inFlightRaw);
+    if (cumulativeInFlight) {
+      // The in-flight turn keeps its raw text: by the time the
+      // extension arrived, the refine (or the dispatch) already consumed
+      // the earlier fragment — the platform's own next final will carry
+      // the full sentence if it truly continues.
+      _pumpTurns();
+      return;
+    }
+    final bool cumulative = cumulativeQueued;
     if (cumulative) {
       _pendingTurns.last = _VoiceTurn(
         trimmed,
@@ -429,6 +492,7 @@ class VoiceCallController extends Notifier<VoiceCallState> {
       }
       _pendingTurns.add(_VoiceTurn(trimmed, epoch: _callEpoch));
     }
+    _syncQueueCount();
     _pumpTurns();
   }
 
@@ -492,6 +556,9 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     if (_pendingTurns.isEmpty) return;
     final _VoiceTurn turn = _pendingTurns.removeAt(0);
     _turnInFlight = true;
+    _inFlightRaw = turn.text;
+    _inFlightDispatched = false;
+    _syncQueueCount();
     unawaited(
       _runTurnGuarded(turn).whenComplete(() {
         // v1.62.0 — only the LIVE call's turns may touch the loop's
@@ -500,6 +567,8 @@ class VoiceCallController extends Notifier<VoiceCallState> {
         // call's in-flight turn.
         if (!_stale(turn)) {
           _turnInFlight = false;
+          _inFlightRaw = null;
+          _inFlightDispatched = false;
           _pumpTurns();
         }
       }),
@@ -653,8 +722,17 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     String text = turn.text;
     bool refined = turn.refined;
     if (settings.voiceAiProcessing && !refined) {
-      text = await _refineWithAi(turn.text);
-      refined = true;
+      // v1.71.0 — the refine is a nicety, never a gate: a stalled or
+      // failed refinement used to DROP the spoken turn (or wedge the
+      // queue — no timeout existed). Cap it and fall back to the raw
+      // transcript so the user's words always go through.
+      try {
+        text = await _refineWithAi(turn.text)
+            .timeout(const Duration(seconds: 12));
+        refined = true;
+      } catch (_) {
+        text = turn.text; // raw transcript — better late+canned than lost
+      }
     }
     // The call may have ended (or restarted) while the refinement was
     // in flight — a stale turn abandons here and never re-queues.
@@ -694,6 +772,10 @@ class VoiceCallController extends Notifier<VoiceCallState> {
       languageChanged: languageChanged,
     );
     _update((VoiceCallState s) => s.copyWith(phase: VoiceCallPhase.thinking));
+    // v1.71.0 — the in-flight turn is DISPATCHED from here on: later
+    // cumulative re-deliveries are genuinely new words, not extensions
+    // of this one (see _onFinal).
+    _inFlightDispatched = true;
     final ChatState chatBefore = ref.read(chatControllerProvider);
     final int messagesBefore = chatBefore.messages.length;
     // v1.59.2 — the send future itself drags the run's persistence IO;
@@ -964,6 +1046,13 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     final AppSettings settings = _settings();
     final double rate = _clampRate(settings.voiceSpeechRate);
     final String voice = settings.voiceTtsVoice.trim();
+    // v1.71.0 — the echo tail window must cover the recognizer's flush
+    // delay, which is the configured SILENCE THRESHOLD after the last
+    // echo partial: a fixed 2 s window let the echo final slip past at
+    // any threshold ≥ 2.5 s (the self-talk spiral).
+    final int silenceMs =
+        (clampVoiceSilenceSeconds(settings.voiceSilenceSeconds) * 1000).round();
+    _echoGuard.setTailWindow(Duration(milliseconds: 2000 + silenceMs));
     // The mic stays open through the utterance (barge-in needs ears),
     // so the shield must know exactly what the speaker is putting
     // out while it puts it out.
@@ -973,6 +1062,14 @@ class VoiceCallController extends Notifier<VoiceCallState> {
     // future never settles after a stop — the turn loop can never
     // wedge mid-utterance waiting on a dead engine promise.
     final Completer<void> cut = _speechCut = Completer<void>();
+    // v1.71.0 — speak() can HANG without barge-in ever coming (engine
+    // crash mid-utterance): the cap releases the loop after 90 s and
+    // the call continues instead of freezing in `speaking` forever.
+    final Timer speakCap = Timer(const Duration(seconds: 90), () {
+      if (!cut.isCompleted) {
+        cut.complete();
+      }
+    });
     try {
       await Future.any(<Future<void>>[
         tts.speak(
@@ -983,9 +1080,17 @@ class VoiceCallController extends Notifier<VoiceCallState> {
         ),
         cut.future,
       ]);
-    } catch (_) {
-      // The engine is gone — the call simply goes on muted.
+    } catch (e) {
+      // v1.71.0 — a mid-call TTS death used to be swallowed by an empty
+      // catch ("goes on muted"): surface it so the user knows why the
+      // line went quiet instead of guessing.
+      if (state.phase != VoiceCallPhase.ended) {
+        _update(
+          (VoiceCallState s) => s.copyWith(error: _strings().voiceTtsFailed),
+        );
+      }
     } finally {
+      speakCap.cancel();
       _echoGuard.finishedSpeaking();
       if (_speechCut == cut) {
         _speechCut = null;

@@ -21,11 +21,14 @@
 /// The one false drop is the user literally repeating the reply word
 /// for word inside the window — the next utterance lands normally, so
 /// the call loses one echo-like turn at worst and never loops.
+// ignore_for_file: prefer_initializing_formals
 class VoiceEchoGuard {
+  // The _tailWindow field is MUTABLE via setTailWindow (v1.71.0), so
+  // it cannot be an initializing formal.
   VoiceEchoGuard({
-    this.tailWindow = const Duration(milliseconds: 2000),
+    Duration tailWindow = const Duration(milliseconds: 2000),
     this._nowMicros,
-  }) {
+  }) : _tailWindow = tailWindow {
     _ownWatch.start();
   }
 
@@ -33,7 +36,21 @@ class VoiceEchoGuard {
   /// own echo — the recognizer's late final flush after the speaker
   /// went quiet. Only echo-LIKE text is dropped, so a generous window
   /// is safe for the barge-in.
-  final Duration tailWindow;
+  ///
+  /// v1.71.0 — MUTABLE: the recognizer flushes its last fragment
+  /// ~[pauseFor] after the speaker goes quiet (the silence threshold),
+  /// so the effective tail must track the user's configured threshold
+  /// — a fixed 2 s window let the echo final slip past it at any
+  /// setting ≥ 2.5 s and the assistant answered its own reply.
+  Duration _tailWindow;
+
+  /// Widens the post-utterance tail window so it always covers the
+  /// recognizer's flush delay (silence threshold + slack).
+  void setTailWindow(Duration window) {
+    _tailWindow = window;
+  }
+
+  Duration get tailWindow => _tailWindow;
 
   final int Function()? _nowMicros;
   final Stopwatch _ownWatch = Stopwatch();
@@ -99,7 +116,7 @@ class VoiceEchoGuard {
     if (_finishedAt < 0) {
       return false;
     }
-    return _now() - _finishedAt <= tailWindow.inMicroseconds;
+    return _now() - _finishedAt <= _tailWindow.inMicroseconds;
   }
 
   int _now() => _nowMicros?.call() ?? _ownWatch.elapsedMicroseconds;

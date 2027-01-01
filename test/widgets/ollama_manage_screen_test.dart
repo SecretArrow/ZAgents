@@ -176,9 +176,17 @@ void main() {
     );
     await tester.pump();
 
-    // Navigate: Settings tab → the Local AI tile sits right below the
-    // Cron jobs section (lazy ListView — reveal it before tapping).
+    // Navigate (v1.72.0: Settings is a hub): Settings tab → the
+    // Connection & Providers hub tile → the Local AI tile on that
+    // category screen (lazy ListView — reveal both before tapping).
     await tester.tap(find.byIcon(Icons.settings_outlined));
+    await settle(tester);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-hub-connection')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('settings-hub-connection')));
     await settle(tester);
     await tester.scrollUntilVisible(
       find.byKey(const Key('ollama-manage-tile')),

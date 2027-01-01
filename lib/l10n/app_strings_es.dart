@@ -435,6 +435,38 @@ class AppStringsEs implements AppStrings {
       'Abre o inicia un chat primero — cada chat tiene aquí su propia '
       'carpeta de workspace privada, así que los archivos nunca se mezclan '
       'entre chats.';
+
+  @override
+  String get ubuntuFilesTitle => 'Archivos Ubuntu';
+  @override
+  String get ubuntuFilesSubtitle =>
+      'Explora los archivos dentro de la máquina Ubuntu integrada '
+      '(OpenCode Native)';
+  @override
+  String get ubuntuFilesNotInstalled =>
+      'La máquina Ubuntu aún no está instalada — instala OpenCode Native '
+      'en Ajustes primero.';
+  @override
+  String get ubuntuFilesEmpty => 'Aún no hay archivos aquí.';
+  @override
+  String get ubuntuFilesRootAI => 'Salida de la IA';
+  @override
+  String get ubuntuFilesRootHome => 'Home (/root)';
+  @override
+  String get ubuntuFilesRootAll => 'Máquina completa (/)';
+  @override
+  String get ubuntuFilesCopyToChat => 'Copiar a este chat';
+  @override
+  String get ubuntuFilesCopied =>
+      'Copiado a los Files de este chat — vuelve a Files para verlo.';
+  @override
+  String get ubuntuFilesCopyFailed => 'No se pudo copiar ese archivo.';
+  @override
+  String get ubuntuFilesReadOnlyHint =>
+      'Vista de solo lectura de la máquina Ubuntu — usa "Copiar a este '
+      'chat" para traer archivos al espacio del chat.';
+  @override
+  String get ubuntuFilesPreviewFailed => 'No se pudo leer este archivo.';
   @override
   String get newFolder => 'Nueva carpeta';
   @override
@@ -746,6 +778,28 @@ class AppStringsEs implements AppStrings {
   String get randomUaAccept => 'Sí, aleatorizar';
   @override
   String get randomUaDecline => 'Mantener actual';
+
+  // -- Settings hub categories (v1.72.0) ---------------------------------
+  @override
+  String get settingsCatConnection => 'Conexión y Proveedores';
+  @override
+  String get settingsCatAi => 'Comportamiento de la IA';
+  @override
+  String get settingsCatVoice => 'Voz';
+  @override
+  String get settingsCatNative => 'OpenCode Native';
+  @override
+  String get settingsCatAutomation => 'Automatización y Segundo plano';
+  @override
+  String get settingsCatAppearance => 'Apariencia e Idioma';
+  @override
+  String get settingsCatPrivacy => 'Privacidad y Seguridad';
+  @override
+  String get settingsCatData => 'Datos';
+  @override
+  String get settingsCatExtensions => 'Extensiones';
+  @override
+  String get settingsCatAbout => 'Acerca de y Actualizaciones';
 
   // -- Settings --------------------------------------------------------
   @override
@@ -2182,6 +2236,13 @@ class AppStringsEs implements AppStrings {
   @override
   String voiceCallUnsupportedTts(String name) =>
       'Ninguna de las voces instaladas puede hablar en $name';
+
+  @override
+  String get voiceTtsFailed =>
+      'No se pudo reproducir el audio de la respuesta.';
+
+  @override
+  String voiceQueuedCount(int count) => '$count en cola';
   @override
   String get voiceCallPermissionDenied => 'Permiso de micrófono denegado';
   @override

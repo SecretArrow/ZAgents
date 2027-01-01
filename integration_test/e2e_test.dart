@@ -18,6 +18,7 @@ import 'package:zagents/services/local_ai/local_model_store.dart'
 import 'package:zagents/services/module_registry.dart';
 import 'package:zagents/services/module_runtime.dart';
 import 'package:zagents/services/session_sandbox.dart';
+import 'package:zagents/ui/screens/settings_connection_screen.dart';
 import 'package:zagents/ui/screens/settings_screen.dart';
 
 import '../test/support/test_doubles.dart';
@@ -41,6 +42,17 @@ Future<void> tapScrollable(WidgetTester tester, Key key) async {
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(key));
   await tester.pumpAndSettle();
+}
+
+/// v1.72.0: taps a settings HUB category tile. The hub list KEEPS its
+/// scroll offset across hops (back-navigation restores it), so it is
+/// first swiped back to the top — the reveal drag inside tapScrollable
+/// then always reaches the target card, wherever the previous hop left
+/// the viewport.
+Future<void> tapHubTile(WidgetTester tester, Key key) async {
+  await tester.drag(find.byType(Scrollable).first, const Offset(0, 10000));
+  await tester.pumpAndSettle();
+  await tapScrollable(tester, key);
 }
 
 void main() {
@@ -175,12 +187,15 @@ void main() {
 
     // 4. Settings screen is reachable; provider CRUD works through the
     // full-screen manager (per-provider API key + explicit save button).
+    // v1.72.0: Settings is a HUB — the provider tile lives on the
+    // Connection & Providers category screen.
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsOneWidget);
     final BuildContext context = tester.element(find.byType(SettingsScreen));
     final ProviderContainer container = ProviderScope.containerOf(context);
 
+    await tapHubTile(tester, const Key('settings-hub-connection'));
     await tester.tap(find.byKey(const Key('providers-tile')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('provider-OpenRouter')));
@@ -250,33 +265,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('provider-activate-dialog')), findsNothing);
 
-    // Leave the providers manager.
+    // Leave the providers manager — back on the Connection & Providers
+    // category screen.
     await tester.tap(find.byType(BackButton).first);
     await tester.pumpAndSettle();
-    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.byType(SettingsConnectionScreen), findsOneWidget);
 
     // 5. Language option: English is the default, Bahasa Indonesia switches
-    // the whole UI and the choice persists in settings. The settings list
-    // is lazy and the module manager tile (v1.21.0) shifts section
-    // heights, so each language button may need scrolling (and building)
-    // before it can be tapped.
+    // the whole UI and the choice persists in settings. The radios live on
+    // the Appearance & Language category screen (v1.72.0); the lazy lists
+    // need scrolling (and building) before each tap.
+    await tester.tap(find.byType(BackButton).first);
+    await tester.pumpAndSettle();
+    await tapHubTile(tester, const Key('settings-hub-appearance'));
     await tapScrollable(tester, const Key('lang-id'));
-    expect(find.text('Pengaturan'), findsOneWidget);
+    expect(find.text('Tampilan & Bahasa'), findsOneWidget);
     expect(
       ProviderScope.containerOf(context).read(settingsProvider).languageCode,
       'id',
     );
     await tapScrollable(tester, const Key('lang-en'));
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Appearance & Language'), findsOneWidget);
     expect(
       ProviderScope.containerOf(context).read(settingsProvider).languageCode,
       'en',
     );
 
     // 6. New v1.4.0 controls exist: theme picker + max-steps custom input
-    // + Node.js manager tile + files tile.
-    // The language section is at the bottom; drag back UP to reveal the
-    // appearance section first (ListView builds lazily).
+    // + Node.js manager tile + files tile. The theme picker sits on the
+    // SAME appearance screen: drag back UP to reveal it (ListView builds
+    // lazily).
     await tester.dragUntilVisible(
       find.byKey(const Key('theme-mode-segmented')),
       find.byType(ListView),
@@ -284,6 +302,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('theme-mode-segmented')), findsOneWidget);
+
+    // Max-steps lives on the AI Behavior category screen.
+    await tester.tap(find.byType(BackButton).first);
+    await tester.pumpAndSettle();
+    await tapHubTile(tester, const Key('settings-hub-ai'));
     await tester.dragUntilVisible(
       find.byKey(const Key('max-steps-field')),
       find.byType(ListView),
@@ -296,6 +319,11 @@ void main() {
     // v1.9.0: plan-first (Todos) switch sits right below it, on by default.
     expect(find.byKey(const Key('plan-first-switch')), findsOneWidget);
     expect(container.read(settingsProvider).planFirst, isTrue);
+
+    // Node.js + Context live on the Connection & Providers screen.
+    await tester.tap(find.byType(BackButton).first);
+    await tester.pumpAndSettle();
+    await tapHubTile(tester, const Key('settings-hub-connection'));
     await tester.dragUntilVisible(
       find.byKey(const Key('node-manager-tile')),
       find.byType(ListView),
@@ -303,21 +331,32 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('node-manager-tile')), findsOneWidget);
-    expect(find.byKey(const Key('files-tile')), findsOneWidget);
-    // The context tile sits above the node section — reveal it too.
+    // The context tile sits below the node section on that screen —
+    // keep dragging DOWN.
     await tester.dragUntilVisible(
       find.byKey(const Key('context-manager-tile')),
       find.byType(ListView),
-      const Offset(0, 300),
+      const Offset(0, -300),
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('context-manager-tile')), findsOneWidget);
-    // v1.7.0: the User-Agent mode dropdown sits one section higher still —
-    // keep dragging UP.
+
+    // The files tile lives on the Data category screen.
+    await tester.tap(find.byType(BackButton).first);
+    await tester.pumpAndSettle();
+    await tapHubTile(tester, const Key('settings-hub-data'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('files-tile')), findsOneWidget);
+
+    // v1.7.0: the User-Agent mode dropdown lives on the Privacy &
+    // Security category screen.
+    await tester.tap(find.byType(BackButton).first);
+    await tester.pumpAndSettle();
+    await tapHubTile(tester, const Key('settings-hub-privacy'));
     await tester.dragUntilVisible(
       find.byKey(const Key('ua-mode-dropdown')),
       find.byType(ListView),
-      const Offset(0, 300),
+      const Offset(0, -200),
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ua-mode-dropdown')), findsOneWidget);
@@ -702,11 +741,13 @@ module.exports = main();
       );
       await tester.pumpAndSettle(const Duration(seconds: 1));
 
-      // Settings tab → the Local AI tile sits below the Cron jobs section
-      // (lazy list: reveal it before tapping).
+      // Settings tab (v1.72.0: Settings is a hub) → Connection & Providers
+      // hub tile → the Local AI tile on that category screen (lazy lists:
+      // reveal each before tapping).
       await tester.tap(find.byIcon(Icons.settings_outlined));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsScreen), findsOneWidget);
+      await tapHubTile(tester, const Key('settings-hub-connection'));
       await tapScrollable(tester, const Key('ollama-manage-tile'));
       await tester.pumpAndSettle();
 
@@ -722,10 +763,10 @@ module.exports = main();
       expect(find.text('Installed'), findsOneWidget);
       expect(find.text('Downloads'), findsOneWidget);
 
-      // Back to Settings.
+      // Back to the Connection & Providers category screen.
       await tester.tap(find.byType(BackButton).first);
       await tester.pumpAndSettle();
-      expect(find.byType(SettingsScreen), findsOneWidget);
+      expect(find.byType(SettingsConnectionScreen), findsOneWidget);
 
       try {
         await tester.runAsync(() => tempDir.delete(recursive: true));

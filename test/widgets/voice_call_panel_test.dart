@@ -250,6 +250,32 @@ void main() {
     },
   );
 
+  // v1.71.0 — the live-call panel shows a duration timer and the hang-up
+  // button carries the CALL-END icon (it was a mic icon before).
+  testWidgets('a live call shows the duration timer and call-end icon', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(wrap());
+    await tester.pump();
+    await startCall(tester);
+
+    expect(find.byKey(const Key('voice-call-duration')), findsOneWidget);
+    // The HANG-UP button now carries the call-end icon (the phase
+    // indicator on the left stays a mic while listening; the app-bar
+    // entry toggle shows one too — scope to the panel).
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('voice-call-panel')),
+        matching: find.byIcon(Icons.call_end_rounded),
+      ),
+      findsOneWidget,
+    );
+
+    await flushSpeak(tester);
+    final bool ended = await tester.binding.handlePopRoute();
+    expect(ended, isTrue);
+  });
+
   testWidgets('a continuous call: the mic re-arms after every utterance, never '
       'hears itself, and a second turn runs — only hang-up stops it', (
     WidgetTester tester,

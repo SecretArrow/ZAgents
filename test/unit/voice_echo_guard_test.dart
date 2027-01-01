@@ -95,5 +95,26 @@ void main() {
       expect(guard.swallows('我马上做'), isTrue);
       guard.finishedSpeaking();
     });
+
+    // v1.71.0 — the tail window is mutable so the controller can scale
+    // it with the configured silence threshold (the echo final flushes
+    // ~pauseFor AFTER the last partial; a fixed 2s window let it slip
+    // past at thresholds >= 2.5s — the self-talk spiral).
+    test('setTailWindow narrows and widens the swallow window', () {
+      final VoiceEchoGuard guard = VoiceEchoGuard();
+      guard.beganSpeaking('Baik, saya buatkan.');
+      guard.finishedSpeaking();
+      // Immediately after: the DEFAULT 2s window is still active.
+      expect(guard.swallows('baik saya buatkan'), isTrue);
+      // Narrow to zero: the same transcript now passes.
+      guard.setTailWindow(Duration.zero);
+      expect(guard.swallows('baik saya buatkan'), isFalse);
+      // Widen again (a silence-threshold-scaled window): swallowed once
+      // more — the mechanism the controller uses to cover the
+      // recognizer's pauseFor flush delay.
+      guard.setTailWindow(const Duration(hours: 1));
+      expect(guard.tailWindow, const Duration(hours: 1));
+      expect(guard.swallows('baik saya buatkan'), isTrue);
+    });
   });
 }

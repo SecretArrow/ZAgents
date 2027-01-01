@@ -99,6 +99,26 @@ void main() {
     );
     expect(find.byType(SettingsScreen), findsOneWidget);
 
+    // v1.72.0: Settings is a hub — the auto-retry card lives on the AI
+    // Behavior category screen. Reveal the hub tile, tap it, then drag
+    // the switch into view.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-hub-ai')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+    await tester.tap(find.byKey(const Key('settings-hub-ai')));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 15),
+    );
+
     // The auto-retry card sits below the fold: reveal it by scrolling.
     await tester.dragUntilVisible(
       find.byKey(const Key('auto-retry-switch')),

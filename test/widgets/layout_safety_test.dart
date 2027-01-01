@@ -93,6 +93,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // v1.72.0 — Settings is a hub of ten category sub-screens; each one
+  // must render without overflow on a small screen with default
+  // settings. A compact loop: hop into every category, settle, drain
+  // any layout exception, hop back out.
+  testWidgets('every settings hub category screen renders without overflow '
+      '(360 x 640)', (WidgetTester tester) async {
+    useSmallScreen(tester); // 360 x 640 logical pixels
+
+    await tester.pumpWidget(wrap());
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+
+    const List<Key> hubKeys = <Key>[
+      Key('settings-hub-connection'),
+      Key('settings-hub-ai'),
+      Key('settings-hub-voice'),
+      Key('settings-hub-native'),
+      Key('settings-hub-automation'),
+      Key('settings-hub-appearance'),
+      Key('settings-hub-privacy'),
+      Key('settings-hub-data'),
+      Key('settings-hub-extensions'),
+      Key('settings-hub-about'),
+    ];
+    for (final Key hubKey in hubKeys) {
+      // The hub ListView is lazy: reveal the card before tapping.
+      await tester.scrollUntilVisible(
+        find.byKey(hubKey),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(hubKey));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '$hubKey overflowed');
+
+      // Back to the hub for the next category.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('model picker sheet survives an open keyboard inset', (
     WidgetTester tester,
   ) async {

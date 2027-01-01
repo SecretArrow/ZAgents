@@ -8,9 +8,11 @@ import '../../di.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/device_export.dart';
 import '../../services/file_system_service.dart';
+import '../../services/opencode_native_runtime.dart' show OpenCodeNativePhase;
 import '../theme.dart';
 import '../widgets/paged_list.dart';
 import '../widgets/app_message.dart';
+import 'ubuntu_files_screen.dart';
 
 /// In-app file manager over the app documents directory: browse, preview,
 /// share, rename, delete, copy/cut/paste, zip and unzip.
@@ -27,6 +29,20 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
   bool _loading = true;
   ({String path, bool cut})? _clipboard;
   bool _exporting = false;
+
+  /// v1.71.0 — synthetic entry that pins the Ubuntu browser at the top
+  /// of the workspace ROOT list (the bridge that makes AI-created files
+  /// reachable: guest files → Ubuntu browser → Copy to this chat).
+  static const String _kUbuntuPinned = '__ubuntu__';
+
+  /// The embedded machine is browsable as soon as it is installed —
+  /// independent of which engine the ACTIVE chat uses.
+  bool get _ubuntuAvailable {
+    final OpenCodeNativePhase phase =
+        ref.watch(opencodeNativeStateProvider).value?.phase ??
+        ref.watch(opencodeNativeRuntimeProvider).state.phase;
+    return phase != OpenCodeNativePhase.notInstalled;
+  }
 
   /// File workspace of the ACTIVE chat session — every session browses
   /// only its own sandbox (like a browser private window).
@@ -108,6 +124,13 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
 
   Future<void> _openEntry(FsEntry entry) async {
     final AppStrings strings = stringsOf(context);
+    if (entry.relativePath == _kUbuntuPinned) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const UbuntuFilesScreen()),
+      );
+      await _refresh(); // a copy-to-chat may have added files
+      return;
+    }
     if (entry.isDirectory) {
       setState(() => _current = entry.relativePath);
       await _refresh();
@@ -566,146 +589,198 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
                 semanticsLabel: stringsOf(context).loading,
               ),
             )
-          : _entries.isEmpty
-          ? Padding(
-              padding: const EdgeInsets.all(32),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  Icon(
-                    Icons.folder_open_rounded,
-                    size: 48,
-                    color: palette.muted,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    strings.filesEmpty,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: palette.muted),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    strings.filesHint,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: palette.muted, fontSize: 12),
-                  ),
-                ],
-              ),
-            )
-          : RefreshIndicator(
-              onRefresh: _refresh,
-              child: PagedList<FsEntry>(
-                prefix: 'files',
-                searchFieldKey: const Key('files-search-field'),
-                searchHint: strings.searchFilesHint,
-                items: _entries,
-                resetKey: '$_current|$_generation',
-                filter: (FsEntry e, String q) =>
-                    e.name.toLowerCase().contains(q),
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                itemBuilder: (BuildContext context, FsEntry entry) {
-                  return ListTile(
-                    key: Key('file-${entry.name}'),
-                    leading: Icon(_iconFor(entry), color: context.zMuted),
-                    title: Text(
-                      entry.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+          : Builder(
+              builder: (BuildContext context) {
+                // v1.71.0 — pin the Ubuntu browser at the workspace root;
+                // the tile survives even when the chat folder is empty
+                // (the exact “AI made files, Files shows nothing” case).
+                final List<FsEntry> shown = _current.isEmpty && _ubuntuAvailable
+                    ? <FsEntry>[
+                        FsEntry(
+                          name: strings.ubuntuFilesTitle,
+                          relativePath: _kUbuntuPinned,
+                          isDirectory: true,
+                          sizeBytes: 0,
+                          modified: DateTime.fromMillisecondsSinceEpoch(0),
+                        ),
+                        ..._entries,
+                      ]
+                    : _entries;
+                if (shown.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Icon(
+                          Icons.folder_open_rounded,
+                          size: 48,
+                          color: palette.muted,
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          strings.filesEmpty,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: palette.muted),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          strings.filesHint,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: palette.muted, fontSize: 12),
+                        ),
+                      ],
                     ),
-                    subtitle: Text(
-                      '${_sizeLabel(entry)} · '
-                      '${entry.modified.day}/${entry.modified.month}/${entry.modified.year}',
-                      style: TextStyle(fontSize: 11, color: context.zMuted),
-                    ),
-                    trailing: PopupMenuButton<String>(
-                      key: Key('file-menu-${entry.name}'),
-                      tooltip: strings.menu,
-                      icon: Icon(
-                        Icons.more_vert_rounded,
-                        color: context.zMuted,
-                      ),
-                      onSelected: (String action) {
-                        switch (action) {
-                          case 'open':
-                            _openEntry(entry);
-                          case 'share':
-                            _share(entry);
-                          case 'copy':
-                            _copyEntry(entry);
-                          case 'cut':
-                            _cutEntry(entry);
-                          case 'rename':
-                            _rename(entry);
-                          case 'zip':
-                            _compress(entry);
-                          case 'unzip':
-                            _extract(entry);
-                          case 'delete':
-                            _delete(entry);
-                        }
-                      },
-                      itemBuilder: (BuildContext menuContext) =>
-                          <PopupMenuEntry<String>>[
-                            PopupMenuItem<String>(
-                              value: 'open',
-                              child: Text(
-                                entry.isDirectory
-                                    ? strings.open
-                                    : strings.filePreviewTitle,
-                              ),
-                            ),
-                            const PopupMenuDivider(),
-                            PopupMenuItem<String>(
-                              value: 'share',
-                              child: Text(strings.share),
-                            ),
-                            PopupMenuItem<String>(
-                              value: 'copy',
-                              child: Text(strings.copy),
-                            ),
-                            PopupMenuItem<String>(
-                              value: 'cut',
-                              child: Text(strings.cut),
-                            ),
-                            PopupMenuItem<String>(
-                              value: 'rename',
-                              child: Text(strings.rename),
-                            ),
-                            if (!entry.isDirectory)
-                              const PopupMenuItem<String>(
-                                value: 'zip',
-                                child: Text('ZIP'),
-                              ),
-                            if (entry.extension == 'zip')
-                              PopupMenuItem<String>(
-                                value: 'unzip',
-                                child: Text(strings.extractHere),
-                              ),
-                            const PopupMenuDivider(),
-                            PopupMenuItem<String>(
-                              value: 'delete',
-                              child: Text(
-                                strings.delete,
-                                style: const TextStyle(color: Colors.redAccent),
-                              ),
-                            ),
-                          ],
-                    ),
-                    onTap: () => _openEntry(entry),
-                    onLongPress: () => _copyEntry(entry),
                   );
-                },
-                emptyBuilder: (BuildContext emptyContext) => Center(
-                  child: Text(
-                    strings.noResults,
-                    style: TextStyle(color: emptyContext.zMuted, fontSize: 13),
+                }
+                return RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: PagedList<FsEntry>(
+                    prefix: 'files',
+                    searchFieldKey: const Key('files-search-field'),
+                    searchHint: strings.searchFilesHint,
+                    items: shown,
+                    resetKey: '$_current|$_generation',
+                    filter: (FsEntry e, String q) =>
+                        e.name.toLowerCase().contains(q),
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    itemBuilder: (BuildContext context, FsEntry entry) {
+                      final bool pinned = entry.relativePath == _kUbuntuPinned;
+                      if (pinned) {
+                        return ListTile(
+                          key: const Key('files-ubuntu-tile'),
+                          leading: const Icon(Icons.dns_rounded),
+                          title: Text(
+                            entry.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            strings.ubuntuFilesSubtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: context.zMuted,
+                            ),
+                          ),
+                          trailing: Icon(
+                            Icons.chevron_right_rounded,
+                            color: context.zMuted,
+                          ),
+                          onTap: () => _openEntry(entry),
+                        );
+                      }
+                      return ListTile(
+                        key: Key('file-${entry.name}'),
+                        leading: Icon(_iconFor(entry), color: context.zMuted),
+                        title: Text(
+                          entry.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${_sizeLabel(entry)} · '
+                          '${entry.modified.day}/${entry.modified.month}/${entry.modified.year}',
+                          style: TextStyle(fontSize: 11, color: context.zMuted),
+                        ),
+                        trailing: PopupMenuButton<String>(
+                          key: Key('file-menu-${entry.name}'),
+                          tooltip: strings.menu,
+                          icon: Icon(
+                            Icons.more_vert_rounded,
+                            color: context.zMuted,
+                          ),
+                          onSelected: (String action) {
+                            switch (action) {
+                              case 'open':
+                                _openEntry(entry);
+                              case 'share':
+                                _share(entry);
+                              case 'copy':
+                                _copyEntry(entry);
+                              case 'cut':
+                                _cutEntry(entry);
+                              case 'rename':
+                                _rename(entry);
+                              case 'zip':
+                                _compress(entry);
+                              case 'unzip':
+                                _extract(entry);
+                              case 'delete':
+                                _delete(entry);
+                            }
+                          },
+                          itemBuilder: (BuildContext menuContext) =>
+                              <PopupMenuEntry<String>>[
+                                PopupMenuItem<String>(
+                                  value: 'open',
+                                  child: Text(
+                                    entry.isDirectory
+                                        ? strings.open
+                                        : strings.filePreviewTitle,
+                                  ),
+                                ),
+                                const PopupMenuDivider(),
+                                PopupMenuItem<String>(
+                                  value: 'share',
+                                  child: Text(strings.share),
+                                ),
+                                PopupMenuItem<String>(
+                                  value: 'copy',
+                                  child: Text(strings.copy),
+                                ),
+                                PopupMenuItem<String>(
+                                  value: 'cut',
+                                  child: Text(strings.cut),
+                                ),
+                                PopupMenuItem<String>(
+                                  value: 'rename',
+                                  child: Text(strings.rename),
+                                ),
+                                if (!entry.isDirectory)
+                                  const PopupMenuItem<String>(
+                                    value: 'zip',
+                                    child: Text('ZIP'),
+                                  ),
+                                if (entry.extension == 'zip')
+                                  PopupMenuItem<String>(
+                                    value: 'unzip',
+                                    child: Text(strings.extractHere),
+                                  ),
+                                const PopupMenuDivider(),
+                                PopupMenuItem<String>(
+                                  value: 'delete',
+                                  child: Text(
+                                    strings.delete,
+                                    style: const TextStyle(
+                                      color: Colors.redAccent,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                        ),
+                        onTap: () => _openEntry(entry),
+                        onLongPress: () => _copyEntry(entry),
+                      );
+                    },
+                    emptyBuilder: (BuildContext emptyContext) => Center(
+                      child: Text(
+                        strings.noResults,
+                        style: TextStyle(
+                          color: emptyContext.zMuted,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    // Subfolders show the "up" FAB — keep the pager clear of it.
+                    footer: _current.isEmpty
+                        ? const <Widget>[]
+                        : const <Widget>[SizedBox(height: 84)],
                   ),
-                ),
-                // Subfolders show the "up" FAB — keep the pager clear of it.
-                footer: _current.isEmpty
-                    ? const <Widget>[]
-                    : const <Widget>[SizedBox(height: 84)],
-              ),
+                );
+              },
             ),
       floatingActionButton: _current.isEmpty
           ? null

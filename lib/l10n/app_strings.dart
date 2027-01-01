@@ -260,6 +260,43 @@ abstract class AppStrings {
   /// Files screen without an ACTIVE chat — no per-chat workspace exists.
   String get filesNoChatTitle;
   String get filesNoChatBody;
+
+  // -- v1.71.0: Ubuntu files (OpenCode Native guest browser) ----------
+  /// Title of the Ubuntu file manager screen.
+  String get ubuntuFilesTitle;
+
+  /// Subtitle of the pinned "Ubuntu files" row inside the Files screen.
+  String get ubuntuFilesSubtitle;
+
+  /// Shown when the machine is not installed yet.
+  String get ubuntuFilesNotInstalled;
+
+  /// Empty-folder label inside the Ubuntu browser.
+  String get ubuntuFilesEmpty;
+
+  /// Quick-jump label: the AI output folder (guest /root/zagents).
+  String get ubuntuFilesRootAI;
+
+  /// Quick-jump label: the guest home (/root).
+  String get ubuntuFilesRootHome;
+
+  /// Quick-jump label: the whole guest filesystem (/).
+  String get ubuntuFilesRootAll;
+
+  /// Per-file action: copy the guest file into this chat's Files.
+  String get ubuntuFilesCopyToChat;
+
+  /// Success message after the copy.
+  String get ubuntuFilesCopied;
+
+  /// Failure message after the copy.
+  String get ubuntuFilesCopyFailed;
+
+  /// Read-only hint on the Ubuntu browser.
+  String get ubuntuFilesReadOnlyHint;
+
+  /// Preview read failure.
+  String get ubuntuFilesPreviewFailed;
   String get newFolder;
   String get newFolderTitle;
   String get compress;
@@ -403,6 +440,21 @@ abstract class AppStrings {
   String get randomUaAccept;
   String get randomUaDecline;
   String createdBy(String name);
+
+  // -- Settings hub categories (v1.72.0) ---------------------------------
+  /// v1.72.0 — Settings became a HUB: ten category tiles, each pushing a
+  /// dedicated sub-screen. These are the tile titles (and the sub-screens'
+  /// AppBar titles).
+  String get settingsCatConnection;
+  String get settingsCatAi;
+  String get settingsCatVoice;
+  String get settingsCatNative;
+  String get settingsCatAutomation;
+  String get settingsCatAppearance;
+  String get settingsCatPrivacy;
+  String get settingsCatData;
+  String get settingsCatExtensions;
+  String get settingsCatAbout;
 
   // -- Settings --------------------------------------------------------
   String get providerSection;
@@ -1068,6 +1120,13 @@ abstract class AppStrings {
   /// Shown when no installed TTS voice can speak [name].
   String voiceCallUnsupportedTts(String name);
 
+  /// v1.71.0: TTS failed mid-call (engine error) — surfaced instead of
+  /// a silent mute.
+  String get voiceTtsFailed;
+
+  /// v1.71.0: utterances waiting in the voice-call queue (N > 0).
+  String voiceQueuedCount(int count);
+
   /// Permission denial and the call-screen usage hint.
   String get voiceCallPermissionDenied;
   String get voiceCallHint;
@@ -1569,6 +1628,37 @@ class AppStringsEn implements AppStrings {
       'Open or start a chat first — every chat has its own private '
       'workspace folder here, so files never mix between chats.';
   @override
+  String get ubuntuFilesTitle => 'Ubuntu files';
+  @override
+  String get ubuntuFilesSubtitle =>
+      'Browse the files inside the embedded Ubuntu machine (OpenCode '
+      'Native)';
+  @override
+  String get ubuntuFilesNotInstalled =>
+      'The Ubuntu machine is not installed yet — install OpenCode Native '
+      'in Settings first.';
+  @override
+  String get ubuntuFilesEmpty => 'No files here yet.';
+  @override
+  String get ubuntuFilesRootAI => 'AI output';
+  @override
+  String get ubuntuFilesRootHome => 'Home (/root)';
+  @override
+  String get ubuntuFilesRootAll => 'Full machine (/)';
+  @override
+  String get ubuntuFilesCopyToChat => 'Copy to this chat';
+  @override
+  String get ubuntuFilesCopied =>
+      'Copied into this chat\'s Files — switch back to Files to see it.';
+  @override
+  String get ubuntuFilesCopyFailed => 'Could not copy that file.';
+  @override
+  String get ubuntuFilesReadOnlyHint =>
+      'Read-only view of the Ubuntu machine — use "Copy to this chat" '
+      'to pull files into the chat workspace.';
+  @override
+  String get ubuntuFilesPreviewFailed => 'Could not read this file.';
+  @override
   String get newFolder => 'New folder';
   @override
   String get newFolderTitle => 'New folder';
@@ -1870,6 +1960,28 @@ class AppStringsEn implements AppStrings {
   String get randomUaAccept => 'Yes, randomize';
   @override
   String get randomUaDecline => 'Keep current';
+
+  // -- Settings hub categories (v1.72.0) ---------------------------------
+  @override
+  String get settingsCatConnection => 'Connection & Providers';
+  @override
+  String get settingsCatAi => 'AI Behavior';
+  @override
+  String get settingsCatVoice => 'Voice';
+  @override
+  String get settingsCatNative => 'OpenCode Native';
+  @override
+  String get settingsCatAutomation => 'Automation & Background';
+  @override
+  String get settingsCatAppearance => 'Appearance & Language';
+  @override
+  String get settingsCatPrivacy => 'Privacy & Security';
+  @override
+  String get settingsCatData => 'Data';
+  @override
+  String get settingsCatExtensions => 'Extensions';
+  @override
+  String get settingsCatAbout => 'About & Updates';
 
   // -- Settings --------------------------------------------------------
   @override
@@ -3257,6 +3369,12 @@ class AppStringsEn implements AppStrings {
   @override
   String voiceCallUnsupportedTts(String name) =>
       'No installed voice can speak $name';
+
+  @override
+  String get voiceTtsFailed => 'Could not play the reply audio.';
+
+  @override
+  String voiceQueuedCount(int count) => '$count queued';
   @override
   String get voiceCallPermissionDenied => 'Microphone permission denied';
   @override
@@ -3779,6 +3897,37 @@ class AppStringsId implements AppStrings {
       'Buka atau mulai sebuah chat dulu — setiap chat punya folder ruang '
       'kerja pribadinya di sini, jadi file tidak pernah tercampur antar '
       'chat.';
+
+  @override
+  String get ubuntuFilesTitle => 'File Ubuntu';
+  @override
+  String get ubuntuFilesSubtitle =>
+      'Jelajahi file di dalam mesin Ubuntu yang tertanam (OpenCode Native)';
+  @override
+  String get ubuntuFilesNotInstalled =>
+      'Mesin Ubuntu belum terpasang — pasang OpenCode Native di '
+      'Pengaturan dulu.';
+  @override
+  String get ubuntuFilesEmpty => 'Belum ada file di sini.';
+  @override
+  String get ubuntuFilesRootAI => 'Hasil AI';
+  @override
+  String get ubuntuFilesRootHome => 'Home (/root)';
+  @override
+  String get ubuntuFilesRootAll => 'Mesin penuh (/)';
+  @override
+  String get ubuntuFilesCopyToChat => 'Copy ke chat ini';
+  @override
+  String get ubuntuFilesCopied =>
+      'Tersalin ke Files chat ini — kembali ke Files untuk melihatnya.';
+  @override
+  String get ubuntuFilesCopyFailed => 'Gagal menyalin file itu.';
+  @override
+  String get ubuntuFilesReadOnlyHint =>
+      'Tampilan baca-saja mesin Ubuntu — gunakan "Copy ke chat ini" '
+      'untuk menarik file ke ruang kerja chat.';
+  @override
+  String get ubuntuFilesPreviewFailed => 'File ini tidak bisa dibaca.';
   @override
   String get newFolder => 'Folder baru';
   @override
@@ -4084,6 +4233,28 @@ class AppStringsId implements AppStrings {
   String get randomUaAccept => 'Ya, acak';
   @override
   String get randomUaDecline => 'Pertahankan';
+
+  // -- Settings hub categories (v1.72.0) ---------------------------------
+  @override
+  String get settingsCatConnection => 'Koneksi & Provider';
+  @override
+  String get settingsCatAi => 'Perilaku AI';
+  @override
+  String get settingsCatVoice => 'Suara';
+  @override
+  String get settingsCatNative => 'OpenCode Native';
+  @override
+  String get settingsCatAutomation => 'Otomatisasi & Latar Belakang';
+  @override
+  String get settingsCatAppearance => 'Tampilan & Bahasa';
+  @override
+  String get settingsCatPrivacy => 'Privasi & Keamanan';
+  @override
+  String get settingsCatData => 'Data';
+  @override
+  String get settingsCatExtensions => 'Ekstensi';
+  @override
+  String get settingsCatAbout => 'Tentang & Pembaruan';
 
   // -- Settings --------------------------------------------------------
   @override
@@ -5489,6 +5660,12 @@ class AppStringsId implements AppStrings {
   String voiceCallDetectedLanguage(String name) => 'Bahasa terdeteksi: $name';
   @override
   String voiceCallSpeakingIn(String name) => 'Berbicara dalam $name';
+
+  @override
+  String get voiceTtsFailed => 'Balasan tidak bisa diputar suaranya.';
+
+  @override
+  String voiceQueuedCount(int count) => '$count menunggu';
   @override
   String voiceCallUnsupportedTts(String name) =>
       'Tidak ada suara terpasang yang bisa berbicara dalam $name';

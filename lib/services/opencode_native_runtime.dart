@@ -381,6 +381,13 @@ class OpenCodeNativeRuntime {
 
   Future<Directory> get _installRoot => _installDirFactory();
 
+  /// v1.71.0 — PUBLIC: the guest machine's root ON THE HOST. The whole
+  /// Ubuntu proot tree is plain app-storage files, so the app can
+  /// browse/copy them directly (the Ubuntu file manager + the Files
+  /// bridge). Null-safe: returns the dir regardless of install state;
+  /// callers gate on [isInstalled].
+  Future<Directory> get rootfsDir => _rootfsDir;
+
   Future<Directory> get _rootfsDir async {
     final Directory root = await _installRoot;
     return Directory('${root.path}/rootfs');
@@ -1114,6 +1121,11 @@ class OpenCodeNativeRuntime {
       'PROOT_LOADER': '$prootDir/$kProotLoader',
       'PROOT_LOADER_32': '$prootDir/$kProotLoader32',
       'PROOT_TMP_DIR': installRoot.path,
+      // v1.71.0 — the Android app env leaks into the guest (Dart merges
+      // the parent environment); with the host TMPDIR the guest used to
+      // materialize the whole '/data/user/0/<pkg>/cache/...' tree INSIDE
+      // the rootfs when tools honored TMPDIR. Pin the guest's own tmp.
+      'TMPDIR': '/tmp',
       'OPENCODE_PASSWORD': pw,
     };
 

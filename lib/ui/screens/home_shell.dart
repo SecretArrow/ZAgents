@@ -108,12 +108,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         (VoiceCallState s) => s.phase != VoiceCallPhase.ended,
       ),
     );
-    // Narrow screens: drop decorative elements (brand mark, quick language
-    // menu — still available in Settings) so the app bar can never overflow
-    // into the action icons or behind the status bar area.
+    // Narrow screens: drop decorative elements (brand mark) so the app
+    // bar can never overflow into the action icons or behind the status
+    // bar area. (v1.71.0 — the quick language menu is gone from the app
+    // bar entirely; language lives ONLY in Settings → Appearance.)
     final double width = MediaQuery.sizeOf(context).width;
     final bool showBrand = width >= 340;
-    final bool showLanguageMenu = width >= 360;
     // Two NARROW listeners instead of one on the whole ChatState: the old
     // listener ran on every streaming emission (~20/s) even though it only
     // ever reads `error` and `setupRequest`.
@@ -244,7 +244,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               ),
               actions: <Widget>[
                 const AgentModeToggle(),
-                if (showLanguageMenu) const _LanguageMenu(),
                 // v1.59.0 — the chat-anchored voice call entry: one tap
                 // STARTS the call as an inline panel on THIS page (the open
                 // chat stays on screen; every utterance is written into it),
@@ -511,54 +510,6 @@ class _ModuleSetupBanner extends ConsumerWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Quick language switch in the app bar: English (default) / Bahasa Indonesia.
-class _LanguageMenu extends ConsumerWidget {
-  const _LanguageMenu();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final AppStrings strings = stringsOf(context);
-    final String current = ref.watch(
-      settingsProvider.select((s) => s.languageCode),
-    );
-    return PopupMenuButton<String>(
-      key: const Key('language-menu'),
-      icon: const Icon(Icons.language_rounded),
-      tooltip: strings.languageSection,
-      initialValue: current,
-      onSelected: (String code) {
-        final AppSettings settings = ref.read(settingsProvider);
-        ref
-            .read(settingsProvider.notifier)
-            .update(settings.copyWith(languageCode: code));
-      },
-      itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-        for (final String code in supportedLanguageCodes)
-          PopupMenuItem<String>(
-            key: Key('language-menu-$code'),
-            value: code,
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    languageNames[code] ?? code,
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                ),
-                if (code == current)
-                  const Icon(
-                    Icons.check_rounded,
-                    size: 18,
-                    color: kAccentColor,
-                  ),
-              ],
-            ),
-          ),
-      ],
     );
   }
 }

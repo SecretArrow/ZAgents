@@ -87,6 +87,28 @@ class VoiceTtsService {
   /// 'zh_CN_#Hans' both count for 'zh'); [preferredVoice] wins when its
   /// name matches a candidate, otherwise the regional preference does
   /// (zh: CN over TW over HK; pt: BR over PT), ties keeping engine order.
+  /// v1.71.0 — speak() path resolver WITH the per-(base, voice) cache:
+  /// getVoices is a platform round trip the old code paid before EVERY
+  /// speak (per-reply latency). bestVoiceFor (the settings picker) stays
+  /// on the UNCACHED [_resolveVoice] so it always reflects the engine's
+  /// live voice list.
+  Future<Map<String, String>?> _resolveVoiceCached(
+    String baseCode,
+    String? preferredVoice,
+  ) async {
+    final String code = baseCode.trim().toLowerCase();
+    final String cacheKey = '$code|${preferredVoice ?? ''}';
+    if (_voiceCache.containsKey(cacheKey)) {
+      return _voiceCache[cacheKey];
+    }
+    final Map<String, String>? resolved = await _resolveVoice(
+      code,
+      preferredVoice,
+    );
+    _voiceCache[cacheKey] = resolved;
+    return resolved;
+  }
+
   Future<String?> bestVoiceFor(
     String baseCode, {
     String? preferredVoice,
@@ -114,7 +136,10 @@ class VoiceTtsService {
     if (!await isReady()) return;
     final List<VoiceLanguage> rows = voiceLanguagesOfBase(baseCode);
     if (rows.isEmpty) return;
-    final Map<String, String>? voice = await _resolveVoice(baseCode, voiceName);
+    final Map<String, String>? voice = await _resolveVoiceCached(
+      baseCode,
+      voiceName,
+    );
     try {
       await _engine.setLanguage(rows.first.ttsLocale);
       if (voice != null) await _engine.setVoice(voice);
@@ -152,13 +177,20 @@ class VoiceTtsService {
   /// is simply left to the GC after this.
   Future<void> dispose() async {
     _engineCodes = null;
+    _voiceCache.clear();
     await stop();
   }
 
   /// The full getVoices map (name + locale) for [baseCode] — what
   /// [bestVoiceFor] reports the name of and [speak] hands to setVoice —
-  /// or null when the base has no registry row or no candidate voice. The
-  /// engine is probed on every call; the answer is not cached.
+  /// or null when the base has no registry row or no candidate voice.
+  /// v1.71.0 — CACHED per (base, preferred-voice): getVoices is a
+  /// platform-channel round trip the old code ran before EVERY speak
+  /// (a per-reply latency line); the cache drops with [dispose] (same
+  /// lifecycle as the language-availability cache).
+  final Map<String, Map<String, String>?> _voiceCache =
+      <String, Map<String, String>?>{};
+
   Future<Map<String, String>?> _resolveVoice(
     String baseCode,
     String? preferredVoice,

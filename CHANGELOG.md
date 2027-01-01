@@ -4,6 +4,73 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.71.0 — the Ubuntu file bridge, the Settings hub, and the perfected voice call
+
+Four user asks, one release.
+
+**Files that finally meet the AI's files.** The OpenCode Native agent
+writes into its own embedded Ubuntu machine (`/root/zagents/…`), so a
+file "created in chat" never showed in the Files tab — two disjoint
+trees, zero code connecting them (the exact "AI says it copied, Files
+says empty" screenshot). This release builds the bridge:
+
+* A read-only UBUNTU FILE MANAGER over the whole guest filesystem
+  (browsable even while the machine is stopped — the proot root is
+  plain app storage): quick-jump chips for the AI output folder, the
+  guest home and the full machine; text preview, share, and
+  **Copy to this chat**, which pulls any guest file into the active
+  chat's Files workspace under `ubuntu/<path>` where rename/zip/export
+  all work.
+* The Files tab pins an "Ubuntu files" row at the workspace root —
+  visible even when the folder is empty — and the OpenCode Native
+  settings card gains a browse-files button.
+* The guest's TMPDIR is pinned to /tmp: the Android app env leaked into
+  the proot guest and made tools materialize the whole
+  `/data/user/0/…/cache/…` tree inside the rootfs.
+
+**Language lives in Settings only.** The app-bar quick language menu is
+gone (the one place to switch is Settings → Appearance & Language —
+and a regression test now guards its absence).
+
+**Settings is a hub now.** The 19-section single page is ten category
+screens, each its own activity: Connection & Providers, AI Behavior,
+Voice (the voice settings tile is no longer accidentally hidden behind
+the OpenCode engine gate), OpenCode Native, Automation & Background,
+Appearance & Language, Privacy & Security, Data, Extensions, About &
+Updates. Every existing key and behavior is verbatim; the tests were
+retaught the new navigation (62 targeted settings tests, plus a
+no-overflow sweep of all ten sub-screens at 360dp).
+
+**The voice call, perfected.** From a full audit, the eight defects
+that made it "kurang sempurna":
+
+* The re-arm loop now re-claims the STT channel — a dictation that
+  initialized mid-call used to leave every following session deaf
+  (the "listens only once" class, closed for good).
+* The echo guard's tail window scales with the configured silence
+  threshold — at settings ≥ 2.5 s the assistant's own late echo final
+  slipped past the fixed 2 s window and it answered ITSELF (the
+  self-talk spiral).
+* A stalled/failed AI refinement used to DROP the spoken turn — it is
+  capped at 12 s and falls back to the raw transcript: your words
+  always go through.
+* A hung TTS speak wedged the call in `speaking` forever — a 90 s cap
+  releases the loop, and TTS failures now surface an error instead of
+  a silent mute.
+* The silence watchdog schedules its own fallback re-arm when a wedged
+  recognizer never emits the terminal status (deaf-line dead-end).
+* Cumulative final re-deliveries of the IN-FLIGHT turn no longer
+  double-send the same words.
+* Panel polish: live duration timer, N-queued badge, real spinner
+  while connecting, a call-end icon on the hang-up button, echo
+  partials kept off the live caption, and flexible layout at 320dp.
+* TTS voice resolution is cached per call (one platform round trip
+  per reply removed); the settings voice picker stays uncached.
+
+Gates: analyze clean; 1923 automated tests green (+3 live tests, re-run
+against the real 258 MB bundle and a real `opencode serve` boot on this
+host: 3/3 green); pubspec 1.71.0+119.
+
 ## v1.70.2 — the install-failure fix: a built-in extractor, an install log, and a copy-error button
 
 A real device hit "extract failed: this device cannot unpack the

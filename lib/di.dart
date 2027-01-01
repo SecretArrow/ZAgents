@@ -52,6 +52,7 @@ import 'services/npm_service.dart';
 import 'services/opencode_client.dart';
 import 'services/opencode_native_client.dart';
 import 'services/opencode_native_runtime.dart';
+import 'services/native_guest_files.dart';
 import 'services/prompt_repository.dart';
 import 'services/session_export.dart';
 import 'services/script_fetch_proxy.dart';
@@ -165,6 +166,14 @@ final opencodeNativeRuntimeProvider = Provider<OpenCodeNativeRuntime>((ref) {
 /// progress or log-line change.
 final opencodeNativeStateProvider = StreamProvider<OpenCodeNativeState>(
   (ref) => ref.watch(opencodeNativeRuntimeProvider).states,
+);
+
+/// v1.71.0 — read-only browsing + copy-out bridge over the embedded
+/// Ubuntu machine's files (see NativeGuestFiles). One instance for the
+/// app life; it only reads the rootfs directory tree, so it is safe to
+/// share across screens.
+final nativeGuestFilesProvider = Provider<NativeGuestFiles>(
+  (ref) => NativeGuestFiles(runtime: ref.watch(opencodeNativeRuntimeProvider)),
 );
 
 /// v1.49.9 — live cron state (jobs + history + master switch).
