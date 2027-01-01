@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../di.dart';
@@ -1494,9 +1495,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onPressed: busy ? null : () => _confirmNativeUninstall(s),
                     child: Text(s.opencodeNativeUninstallAction),
                   ),
+                // v1.70.2 — one tap copies the error + install/boot log:
+                // a failed install is diagnosable from the pasted text
+                // alone, no re-download guessing games.
+                if (native.phase == OpenCodeNativePhase.error)
+                  IconButton(
+                    key: const Key('opencode-native-copy-error'),
+                    tooltip: 'Copy error + log',
+                    onPressed: () {
+                      final String text =
+                          'ZAgents OpenCode Native error report\n'
+                          'version: $kAppVersion\n'
+                          'message: ${native.message}\n\n'
+                          'log:\n${native.logTail}';
+                      Clipboard.setData(ClipboardData(text: text));
+                      showAppMessage(context, 'Error + log copied');
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                  ),
               ],
             ),
             if ((native.phase == OpenCodeNativePhase.starting ||
+                    native.phase == OpenCodeNativePhase.installing ||
                     native.phase == OpenCodeNativePhase.error) &&
                 native.logTail.trim().isNotEmpty)
               Theme(

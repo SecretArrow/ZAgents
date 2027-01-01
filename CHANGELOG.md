@@ -4,6 +4,38 @@ Release notes for ZAgents, newest first. This file starts at v1.57.0;
 notes for older releases live in the versioned bullets of README.md's
 feature list.
 
+## v1.70.2 — the install-failure fix: a built-in extractor, an install log, and a copy-error button
+
+A real device hit "extract failed: this device cannot unpack the
+bundled rootfs" — both extraction tiers had failed and the in-memory
+refusal was all the user saw, with NO indication of what actually went
+wrong. This release makes the install work where it used to fail, and
+makes every future failure self-explanatory.
+
+* NEW tier 2: a BUILT-IN streaming extractor — pure-Dart gunzip + tar
+  parsing (files, directories, symlinks with verbatim targets,
+  hardlinks via /system/bin/ln with a copy fallback, GNU long names,
+  PAX path/linkpath), O(1) memory, NO external tools and NO extra disk
+  copy. It replaces the old gzip+plain-tar tier whose 700 MB second
+  copy ENOSPC-failed on tight devices and whose toybox-gzip dependence
+  broke on ROMs without it — the exact combined failure that produced
+  the error above. Live-verified against the real 258 MB bundle:
+  entry-for-entry parity with the reference unpack (36,957 files +
+  1,306 symlinks), and unit-verified against GNU and PAX format
+  tarballs.
+* Disk-full writes now FAIL LOUDLY: a swallowed close() error used to
+  turn a half-written tree into a silent "extracted OK" (found live);
+  the log now names the exact file and errno.
+* The INSTALL LOG: every tier attempt, failure and fallback streams
+  into the Settings log tile while installing (not just while
+  booting), and the auto-install error surfaced in chat carries the
+  last log lines.
+* The COPY-ERROR button: on any error the OpenCode Native card gains a
+  copy icon that puts a full error report (version + message + log) on
+  the clipboard — paste it instead of re-downloading blind.
+* The final refusal message no longer blames the APK ("reinstall") —
+  it points at the log, which now actually says what happened.
+
 ## v1.70.1 — live-tested: the cold-boot catalog wait + the free-quota escape hatch
 
 This release comes from a REAL live run of the embedded machine on a

@@ -161,6 +161,81 @@ void main() {
     );
 
     test(
+      'the BUILT-IN streaming extractor unpacks the REAL 258MB bundle (OS tar disabled)',
+      () async {
+        // v1.70.2 — the tier users fall back to on ROMs whose toybox tar
+        // cannot read gzip (the "cannot unpack the bundled rootfs"
+        // reports). Forced here by disabling tier 1; the extraction must
+        // reproduce the reference tree entry-for-entry.
+        final Directory installRoot2 = Directory('${tempRoot.path}/stream')
+          ..createSync(recursive: true);
+        final OpenCodeNativeRuntime streamRuntime = OpenCodeNativeRuntime(
+          readNativeInfo: () async =>
+              OpenCodeNativeInfo(nativeLibraryDir: liveDir),
+          installDirFactory: () async => installRoot2,
+          osTarEnabled: false,
+          probeTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(streamRuntime.dispose);
+
+        await streamRuntime.install();
+        expect(streamRuntime.state.phase, OpenCodeNativePhase.stopped);
+        expect(streamRuntime.state.logTail, contains('tier 2: extracted OK'));
+
+        // NOTE: interpolate installRoot2.PATH — the Directory object's
+        // toString is "Directory: '...'", which would fake every
+        // existsSync() below into a false negative.
+        final String tree = '${installRoot2.path}/rootfs';
+        expect(File('$tree/usr/bin/python3').existsSync(), isTrue);
+        expect(File('$tree/usr/bin/node').existsSync(), isTrue);
+        expect(File('$tree/root/.opencode/bin/opencode').existsSync(), isTrue);
+        expect(
+          FileSystemEntity.typeSync('$tree/bin', followLinks: false),
+          FileSystemEntityType.link,
+          reason: 'usrmerge must survive the streaming extractor',
+        );
+
+        // Entry-for-entry parity with the reference unpack (tar -x of the
+        // same bundle): regular files AND symlinks counts must match.
+        // NOTE: the live boot tests make opencode (a bun binary) drop
+        // native-module caches into the reference tree's tmp/ — those
+        // '.bun-*' runtime droppings are not part of the bundle, so both
+        // sides are filtered.
+        int count(String root, String type) {
+          final ProcessResult r = Process.runSync('find', <String>[
+            root,
+            '-type',
+            type,
+          ]);
+          return r.stdout
+              .toString()
+              .trim()
+              .split('\n')
+              .where((String l) => l.isNotEmpty && !l.contains('/tmp/.bun-'))
+              .length;
+        }
+
+        final String reference = '$liveDir/rootfs';
+        final int refFiles = count(reference, 'f');
+        final int refLinks = count(reference, 'l');
+        final int gotFiles = count(tree, 'f');
+        final int gotLinks = count(tree, 'l');
+        expect(
+          gotFiles,
+          refFiles,
+          reason: 'streaming extraction must unpack every regular file',
+        );
+        expect(
+          gotLinks,
+          refLinks,
+          reason: 'streaming extraction must recreate every symlink',
+        );
+      },
+      skip: skipReason,
+      timeout: const Timeout(Duration(minutes: 10)),
+    );
+
+    test(
       'the real server boots, answers the probe, lists its catalog AND completes a chat turn with ZERO user keys',
       () async {
         await runtime.install();

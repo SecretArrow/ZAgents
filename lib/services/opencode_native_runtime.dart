@@ -63,6 +63,8 @@ import 'dart:io'
         gzip;
 import 'dart:math';
 
+import 'dart:typed_data' show BytesBuilder, Uint8List;
+
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -213,6 +215,7 @@ class OpenCodeNativeRuntime {
     FreeSpaceReader? readFreeBytes,
     int? minBundleBytes,
     Future<int?> Function(String path)? dirSizeReader,
+    bool? osTarEnabled,
     http.Client? httpClient,
     Duration? probeTimeout,
     Duration? probeInterval,
@@ -229,6 +232,7 @@ class OpenCodeNativeRuntime {
     _readFreeBytes = readFreeBytes ?? _channelFreeSpaceReader;
     _minBundleBytes = minBundleBytes ?? _defaultMinBundleBytes;
     _dirSizeReader = dirSizeReader ?? _duDirSizeKb;
+    _osTarEnabled = osTarEnabled ?? true;
     _injectedHttpClient = httpClient;
     _probeTimeout = probeTimeout ?? _defaultProbeTimeout;
     _probeInterval = probeInterval ?? _defaultProbeInterval;
@@ -299,6 +303,10 @@ class OpenCodeNativeRuntime {
   late final FreeSpaceReader _readFreeBytes;
   late final int _minBundleBytes;
   late final Future<int?> Function(String path) _dirSizeReader;
+
+  /// v1.70.2 — tests (and the LIVE harness) can disable the OS tar tier
+  /// to exercise the built-in streaming extractor against real bundles.
+  late final bool _osTarEnabled;
   late final http.Client? _injectedHttpClient;
   late final Duration _probeTimeout;
   late final Duration _probeInterval;
@@ -510,82 +518,107 @@ class OpenCodeNativeRuntime {
     return bundled;
   }
 
-  /// Unpacks the pre-provisioned bundle. Extraction tries the OS `tar`
-  /// first (streaming, RAM-flat, preserves symlinks + modes — Android's
-  /// toybox tar handles gzip), falls back to a streaming dart:io zlib
-  /// pass + plain `tar -xf`, and only then to the in-memory pure-Dart
-  /// decoder the download path uses. Returns false after emitting an
-  /// error state.
+  /// Unpacks the pre-provisioned bundle. Tier 1 is the OS tar (fast,
+  /// preserves modes/symlinks/hardlinks natively); tier 2 is the
+  /// BUILT-IN streaming extractor — pure Dart, zero external tools,
+  /// zero extra disk (v1.70.2: it replaced the old gzip+plain-tar tier
+  /// whose 700 MB second copy ENOSPC-failed on tight devices and whose
+  /// dependence on toybox gzip broke on ROMs without it — the combined
+  /// failure cascaded into the tier-3 refusal users saw as "cannot
+  /// unpack the bundled rootfs"). Tier 3 stays for small tarballs.
+  /// Every attempt is logged into the state's logTail so Settings (and
+  /// the copy-error button) shows exactly WHAT failed and WHY.
   Future<bool> _installFromBundle(File bundled, Directory rootfs) async {
-    _emit(OpenCodeNativePhase.installing, message: 'extracting bundled rootfs');
+    _emit(
+      OpenCodeNativePhase.installing,
+      message: 'extracting bundled rootfs',
+      logTail: 'bundled rootfs: ${bundled.lengthSync()} bytes\n',
+    );
     final List<String> executables = <String>[];
-    // v1.70.0 — a ~700 MB unpack takes minutes; sample the extracted
-    // tree while tar runs so the Settings card and the chat banner show
-    // a REAL progress bar instead of a blind spinner. The timer dies on
-    // every exit path (success, fallback tier, failure).
+    final List<String> log = <String>[];
+    void logLine(String line) {
+      log.add(line);
+      // Keep a sane tail (same budget as the boot log).
+      if (log.length > _logTailLines * 2) {
+        log.removeRange(0, log.length - _logTailLines * 2);
+      }
+      _emit(
+        OpenCodeNativePhase.installing,
+        message: 'extracting bundled rootfs',
+        logTail: '${log.join('\n')}\n',
+      );
+    }
+
     final Timer? progress = _startExtractionProgress(bundled, rootfs);
     try {
-      return await _extractBundledTiers(bundled, rootfs, executables);
+      // Tier 1: OS tar one-shot (the fast path on every modern platform).
+      if (_osTarEnabled) {
+        logLine('tier 1: system tar -xzf');
+        try {
+          await _resetDir(rootfs);
+          await _extractTarballOs(bundled, rootfs, gzip: true);
+          logLine('tier 1: extracted OK');
+          return true;
+        } catch (e) {
+          logLine('tier 1 FAILED: $e');
+        }
+      } else {
+        logLine('tier 1: system tar disabled (diagnostic mode)');
+      }
+      // Tier 2: the built-in streaming extractor — works on every
+      // Android (no toybox gzip needed) and writes no second copy of
+      // the image, so the peak disk need is the unpacked tree alone.
+      logLine('tier 2: built-in streaming extractor');
+      try {
+        await _resetDir(rootfs);
+        await _extractTarStream(
+          bundled.openRead().transform(gzip.decoder),
+          rootfs,
+          executables,
+          logLine,
+        );
+        logLine('tier 2: extracted OK (${executables.length} executables)');
+        await _restoreExecBits(rootfs, executables);
+        return true;
+      } catch (e) {
+        logLine('tier 2 FAILED: $e');
+      }
+      // Tier 3: in-memory pure Dart (small tarballs only — tests, tiny
+      // fallbacks); the real image would OOM-kill the app.
+      final int bundleBytes = await bundled.length();
+      if (bundleBytes > _inMemoryExtractLimit) {
+        logLine(
+          'tier 3 refused: bundle is $bundleBytes bytes (in-memory '
+          'decoding would exhaust RAM)',
+        );
+        _emit(
+          OpenCodeNativePhase.error,
+          message:
+              'extract failed: every extraction method failed — '
+              'open the log and copy the error for a report',
+          logTail: '${log.join('\n')}\n',
+        );
+        return false;
+      }
+      logLine('tier 3: in-memory decoder');
+      try {
+        await _resetDir(rootfs);
+        await _extractTarball(bundled, rootfs, executables);
+        logLine('tier 3: extracted OK');
+      } catch (e) {
+        logLine('tier 3 FAILED: $e');
+        _emit(
+          OpenCodeNativePhase.error,
+          message: 'extract failed: $e',
+          logTail: '${log.join('\n')}\n',
+        );
+        return false;
+      }
+      await _restoreExecBits(rootfs, executables);
+      return true;
     } finally {
       progress?.cancel();
     }
-  }
-
-  Future<bool> _extractBundledTiers(
-    File bundled,
-    Directory rootfs,
-    List<String> executables,
-  ) async {
-    // Tier 1: OS tar one-shot (the fast path on every modern platform).
-    // Every tier starts from an EMPTY rootfs: a half-extracted tree from a
-    // failed tier must never be layered over by the next attempt.
-    try {
-      await _resetDir(rootfs);
-      await _extractTarballOs(bundled, rootfs, gzip: true);
-      return true;
-    } catch (_) {
-      // fall through to tier 2
-    }
-    // Tier 2: streaming gzip decompress → plain tar → OS tar -xf. The
-    // plain-tar extraction works on tar builds that lack gzip support
-    // (Android 7-8 ship no gunzip toy, so `tar -z` fails there), and the
-    // dart:io gzip pass never holds the image in RAM.
-    final File plain = File('${(await _installRoot).path}/bundled-rootfs.tar');
-    try {
-      await _resetDir(rootfs);
-      await _gunzipTo(bundled, plain);
-      await _extractTarballOs(plain, rootfs, gzip: false);
-      return true;
-    } catch (_) {
-      // fall through to tier 3
-    } finally {
-      // The ~700 MB plain tar must die on EVERY exit path, including a
-      // gunzip that threw halfway (the old code leaked it forever).
-      await plain.delete().catchError((Object _) => File(''));
-    }
-    // Tier 3: in-memory pure Dart (what the download path does). Guarded
-    // to small tarballs — the real ~700 MB image would be materialized
-    // several times over in the Dart heap and OOM-kill the app instead
-    // of failing cleanly; on such a bundle the error below is honest.
-    final int bundleBytes = await bundled.length();
-    if (bundleBytes > _inMemoryExtractLimit) {
-      _emit(
-        OpenCodeNativePhase.error,
-        message:
-            'extract failed: this device cannot unpack the bundled '
-            'rootfs ($bundleBytes bytes) — reinstall the APK',
-      );
-      return false;
-    }
-    try {
-      await _resetDir(rootfs);
-      await _extractTarball(bundled, rootfs, executables);
-    } catch (e) {
-      _emit(OpenCodeNativePhase.error, message: 'extract failed: $e');
-      return false;
-    }
-    await _restoreExecBits(rootfs, executables);
-    return true;
   }
 
   /// The historical install source: downloads the pinned Ubuntu Base
@@ -663,20 +696,254 @@ class OpenCodeNativeRuntime {
     }
   }
 
-  /// Streams the gzip members of [gz] into [out] with dart:io's gzip
-  /// decoder — RAM-flat (no image-sized byte list), no external binary.
-  /// v1.69.6 fix: this used `zlib.decoder`, the RFC1950 codec, which
-  /// rejects the bundle's RFC1952 gzip header — tier 2 could NEVER work
-  /// and every install fell through to the OOM-prone in-memory tier.
-  Future<void> _gunzipTo(File gz, File out) async {
-    final IOSink sink = out.openWrite();
-    try {
-      // pipe() closes the sink on success; the guarded close in the
-      // finally covers the error path (IOSink.close is idempotent).
-      await gz.openRead().transform(gzip.decoder).pipe(sink);
-    } finally {
-      await sink.close().catchError((Object _) {});
+  /// Streams a gunzipped tar into [target] — pure Dart, O(1) memory,
+  /// no external tools, no intermediate copy. Handles regular files,
+  /// directories, symlinks, HARDLINKS (ln, copy fallback), GNU long
+  /// names (L/K), and PAX path/linkpath overrides (x headers); every
+  /// other metadata entry is skipped. Entry names are passed through
+  /// the same [_safeEntryName] traversal guard as the in-memory path.
+  Future<void> _extractTarStream(
+    Stream<List<int>> gunzipped,
+    Directory target,
+    List<String> executables,
+    void Function(String) log,
+  ) async {
+    final _ChunkReader reader = _ChunkReader(gunzipped);
+    String pendingLongName = '';
+    String pendingLongLink = '';
+    int entries = 0;
+    while (true) {
+      final Uint8List? header = await reader.take(512);
+      if (header == null) break; // stream ended
+      if (_isZeroBlock(header)) break; // end-of-archive marker
+      final String rawName = _tarString(header, 0, 100);
+      final int mode = _tarOctal(header, 100);
+      final int size = _tarOctal(header, 124);
+      final int type = header[156];
+      final String linkname = _tarString(header, 157, 100);
+      final String prefix = _tarString(header, 345, 155);
+
+      // Metadata entries carry the NEXT entry's name/link.
+      if (type == 0x4C) {
+        // 'L' GNU long name
+        pendingLongName = await _tarPayloadString(reader, size);
+        continue;
+      }
+      if (type == 0x4B) {
+        // 'K' GNU long link
+        pendingLongLink = await _tarPayloadString(reader, size);
+        continue;
+      }
+      if (type == 0x78 || type == 0x67) {
+        // 'x'/'g' PAX headers — parse path/linkpath records, skip rest.
+        final String pax = await _tarPayloadString(reader, size);
+        for (final Match m in RegExp(
+          r'(?:^|\n)(\d+) (path|linkpath)=([^\n]*)',
+        ).allMatches(pax)) {
+          final String value = m.group(3)!;
+          if (m.group(2) == 'path') {
+            pendingLongName = value;
+          } else {
+            pendingLongLink = value;
+          }
+        }
+        continue;
+      }
+
+      String name = pendingLongName.isNotEmpty
+          ? pendingLongName
+          : (prefix.isEmpty ? rawName : '$prefix/$rawName');
+      final String link = pendingLongLink.isNotEmpty
+          ? pendingLongLink
+          : linkname;
+      pendingLongName = '';
+      pendingLongLink = '';
+
+      final String safeName = _safeEntryName(name);
+      if (safeName.isEmpty) {
+        await reader.skip(_tarPad(size));
+        continue;
+      }
+      final String path = '${target.path}/$safeName';
+      entries++;
+
+      if (type == 0x35) {
+        // '5' directory
+        final Directory dir = Directory(path);
+        if (!await dir.exists()) await dir.create(recursive: true);
+        await reader.skip(_tarPad(size));
+      } else if (type == 0x32) {
+        // '2' symlink — created AS A LINK (usrmerge depends on it). The
+        // target string stays VERBATIM: it is resolved by the GUEST at
+        // runtime (proot maps guest-absolute paths into the root), so
+        // rewriting it here would break absolute links.
+        if (link.isEmpty) {
+          await reader.skip(_tarPad(size));
+          continue;
+        }
+        final Link lnk = Link(path);
+        final FileSystemEntityType type0 = FileSystemEntity.typeSync(path);
+        if (type0 == FileSystemEntityType.notFound) {
+          await File(path).parent.create(recursive: true);
+          try {
+            await lnk.create(link, recursive: false);
+          } catch (_) {
+            // A filesystem without symlink support: degrade to a copy
+            // of the target when it exists inside the tree.
+            log('symlink unsupported at $safeName — copied instead');
+            final String stripped = link.startsWith('/')
+                ? link.substring(1)
+                : link;
+            await _copyIfExists(
+              '${target.path}/${_safeEntryName(stripped)}',
+              path,
+            );
+          }
+        }
+        await reader.skip(_tarPad(size));
+      } else if (type == 0x31) {
+        // '1' hardlink — same inode, second name. dart:io has no
+        // link(), so /system/bin/ln (toybox baseline on every Android)
+        // with a copy fallback: a copy behaves identically for the
+        // multi-call binaries this image uses them for (argv[0] split).
+        await reader.skip(_tarPad(size));
+        final String? resolved = _resolveHardlinkTarget(link, target, safeName);
+        if (resolved == null) {
+          log('hardlink $safeName -> $link: target missing, skipped');
+          continue;
+        }
+        final Directory parent = File(path).parent;
+        if (!await parent.exists()) await parent.create(recursive: true);
+        bool linked = false;
+        for (final String bin in <String>['/system/bin/ln', 'ln']) {
+          try {
+            final ProcessResult r = await Process.run(bin, <String>[
+              resolved,
+              path,
+            ]);
+            if (r.exitCode == 0) {
+              linked = true;
+              break;
+            }
+          } catch (_) {
+            // try next
+          }
+        }
+        if (!linked) {
+          await _copyIfExists(resolved, path);
+          log('hardlink $safeName: ln unavailable — copied');
+        }
+      } else if (type == 0x30 || type == 0x00) {
+        // '0'/NUL regular file — stream the payload out in chunks.
+        final File file = File(path);
+        final Directory parent = file.parent;
+        if (!await parent.exists()) await parent.create(recursive: true);
+        final IOSink sink = file.openWrite();
+        int remaining = size;
+        try {
+          while (remaining > 0) {
+            final int want = remaining > 262144 ? 262144 : remaining;
+            final Uint8List? chunk = await reader.take(want);
+            if (chunk == null) {
+              throw const OpenCodeNativeException('bundle truncated mid-file');
+            }
+            sink.add(chunk);
+            remaining -= want;
+          }
+          await sink.flush();
+          await sink.close();
+        } catch (e) {
+          // v1.70.2 — write errors (ENOSPC on a full device above all)
+          // must fail the tier LOUDLY: a swallowed close() error used to
+          // turn a half-written tree into a silent "extracted OK".
+          await sink.close().catchError((Object _) {});
+          throw OpenCodeNativeException('write failed at $safeName: $e');
+        }
+        await reader.skip(_tarPad(size));
+        // 0x49 == 0o111: exec bits in the tar mode.
+        if ((mode & 0x49) != 0) executables.add(path);
+      } else {
+        // Any other type (char/block devices are never in this image,
+        // but stay safe): skip the payload.
+        await reader.skip(size + _tarPad(size));
+      }
     }
+    log('streaming extractor: $entries entries unpacked');
+  }
+
+  /// Reads a tar metadata payload (L/K/x) as text + trailing padding.
+  Future<String> _tarPayloadString(_ChunkReader reader, int size) async {
+    if (size <= 0) return '';
+    final Uint8List? data = await reader.take(size);
+    if (data == null) {
+      throw const OpenCodeNativeException('bundle truncated in metadata');
+    }
+    await reader.skip(_tarPad(size));
+    // NUL-terminated string.
+    int end = data.length - 1;
+    while (end >= 0 && data[end] == 0) {
+      end--;
+    }
+    return utf8.decode(data.sublist(0, end + 1), allowMalformed: true);
+  }
+
+  static int _tarPad(int size) => (512 - (size % 512)) % 512;
+
+  static bool _isZeroBlock(Uint8List block) {
+    for (int i = 0; i < block.length; i++) {
+      if (block[i] != 0) return false;
+    }
+    return true;
+  }
+
+  static String _tarString(Uint8List block, int offset, int length) {
+    int end = offset;
+    final int stop = offset + length;
+    while (end < stop && block[end] != 0) {
+      end++;
+    }
+    return utf8.decode(block.sublist(offset, end), allowMalformed: true);
+  }
+
+  /// Little-endian-in-octal: tar numbers are NUL/space padded octal.
+  static int _tarOctal(Uint8List block, int offset) {
+    int value = 0;
+    for (int i = offset; i < offset + 12; i++) {
+      final int b = block[i];
+      if (b == 0 || b == 0x20) break; // NUL or space terminator
+      if (b < 0x30 || b > 0x37) continue; // tolerate sparse/gnu base-256
+      value = value * 8 + (b - 0x30);
+    }
+    return value;
+  }
+
+  /// Hardlink targets are archive-rooted (sometimes with a './' prefix,
+  /// sometimes relative to the entry's own directory — the archive 4.x
+  /// decoder normalizes the latter). Try both, best-effort.
+  String? _resolveHardlinkTarget(
+    String link,
+    Directory target,
+    String entryName,
+  ) {
+    final String safe = _safeEntryName(link);
+    if (safe.isEmpty) return null;
+    final List<String> candidates = <String>[
+      '${target.path}/$safe',
+      '${target.path}/${_safeEntryName('${File(entryName).parent.path}/$safe')}',
+    ];
+    for (final String c in candidates) {
+      if (File(c).existsSync()) return c;
+    }
+    return null;
+  }
+
+  Future<void> _copyIfExists(String src, String dst) async {
+    final File source = File(src);
+    if (!await source.exists()) return;
+    final File dstFile = File(dst);
+    final Directory parent = dstFile.parent;
+    if (!await parent.exists()) await parent.create(recursive: true);
+    await source.copy(dstFile.path);
   }
 
   /// Extracts the gzip tar into [target], refusing path escapes
@@ -1124,8 +1391,19 @@ exec "\$OC" serve --port $port --hostname 127.0.0.1
       }
       await install();
       if (!await isInstalled) {
+        // v1.70.2 — carry the install log into the thrown error so the
+        // chat (and anywhere the exception surfaces) shows WHICH tier
+        // failed and why, not just a generic failure.
+        final List<String> lines = _state.logTail
+            .split('\n')
+            .where((String l) => l.trim().isNotEmpty)
+            .toList();
+        final String tail = lines.length > 12
+            ? lines.sublist(lines.length - 12).join('\n')
+            : lines.join('\n');
         throw OpenCodeNativeException(
-          'OpenCode Native auto-install failed: ${_state.message}',
+          'OpenCode Native auto-install failed: ${_state.message}'
+          '${tail.isEmpty ? '' : '\n\n$tail'}',
         );
       }
     }
@@ -1438,4 +1716,66 @@ class _DigestSink implements Sink<Digest> {
 
   @override
   void close() {}
+}
+
+/// Byte-granular reader over a chunk stream — lets the tar parser ask
+/// for exactly N bytes while the gzip decoder pushes arbitrary-size
+/// chunks. Short reads (stream end before N) return null.
+class _ChunkReader {
+  _ChunkReader(Stream<List<int>> stream)
+    : _iterator = StreamIterator<List<int>>(stream);
+
+  final StreamIterator<List<int>> _iterator;
+  List<int>? _chunk;
+  int _pos = 0;
+  bool _done = false;
+
+  Future<bool> _advance() async {
+    if (_done) return false;
+    if (await _iterator.moveNext()) {
+      _chunk = _iterator.current;
+      _pos = 0;
+      return true;
+    }
+    _done = true;
+    _chunk = null;
+    return false;
+  }
+
+  /// Returns exactly [n] bytes, or null when the stream ends first.
+  Future<Uint8List?> take(int n) async {
+    if (n == 0) return Uint8List(0);
+    final BytesBuilder builder = BytesBuilder(copy: true);
+    int need = n;
+    while (need > 0) {
+      final List<int>? chunk = _chunk;
+      if (chunk == null || _pos >= chunk.length) {
+        if (!await _advance()) return null; // truncated
+      }
+      final List<int> c = _chunk!;
+      final int avail = c.length - _pos;
+      final int takeN = avail < need ? avail : need;
+      builder.add(c.sublist(_pos, _pos + takeN));
+      _pos += takeN;
+      need -= takeN;
+    }
+    return builder.takeBytes();
+  }
+
+  /// Discards [n] bytes without materializing them in one piece.
+  Future<void> skip(int n) async {
+    int need = n;
+    while (need > 0) {
+      final List<int>? chunk = _chunk;
+      if (chunk == null || _pos >= chunk.length) {
+        // Truncated — the caller's next take() reports it.
+        if (!await _advance()) return;
+      }
+      final List<int> c = _chunk!;
+      final int avail = c.length - _pos;
+      final int drop = avail < need ? avail : need;
+      _pos += drop;
+      need -= drop;
+    }
+  }
 }
